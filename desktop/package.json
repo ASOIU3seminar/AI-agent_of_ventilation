@@ -1,0 +1,110 @@
+{
+  "name": "ai-agent-of-ventilation-desktop",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Настольный установщик AI Agent of Ventilation (Windows .exe x64/arm64, macOS .dmg arm64/x64, Linux .AppImage/.deb x64/arm64)",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64 --arm64",
+    "dist:win-x64": "electron-builder --win --x64",
+    "dist:win-arm64": "electron-builder --win --arm64",
+    "dist:mac": "electron-builder --mac --arm64 --x64",
+    "dist:mac-arm64": "electron-builder --mac --arm64",
+    "dist:mac-x64": "electron-builder --mac --x64",
+    "dist:linux": "electron-builder --linux --x64 --arm64",
+    "dist:linux-arm64": "electron-builder --linux --arm64",
+    "dist:linux-x64": "electron-builder --linux --x64",
+    "dist:all": "electron-builder -mwl"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "ru.hvac.ai-agent-ventilation",
+    "productName": "AI Agent of Ventilation",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      {
+        "from": "../frontend/dist",
+        "to": "web",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "AI-Agent-Ventilation-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AI Agent of Ventilation"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "AI-Agent-Ventilation-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "category": "Engineering",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "AI-Agent-Ventilation-${version}-linux-${arch}.${ext}"
+    }
+  }
+}

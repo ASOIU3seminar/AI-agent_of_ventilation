@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { PlanCanvas } from './PlanCanvas.jsx';
+import React, { useState, useRef, useMemo } from 'react';
+import { ZoomIn, ZoomOut, RotateCcw, CheckCheck } from 'lucide-react';
+import { ROOM_CATEGORIES, detectRoomCategoryId } from '../constants/categories.js';
 import { CategoryLegend } from './CategoryLegend.jsx';
+import { PlanCanvas } from './PlanCanvas.jsx';
 import { RoomInspector } from './RoomInspector.jsx';
-import { getRoomCategory } from '../constants/categories.js';
 
 export function MapPage({
   rooms,
@@ -11,59 +12,162 @@ export function MapPage({
   activeFloor,
   currentNetHeight,
   onUpdateRoom,
+  onVerifyRoom,
+  onVerifyAllRooms,
+  onOpenNormative,
   onAiValidate,
   onGoToEstimate,
-  grandTotal
+  grandTotal,
+  onLoadDemoRooms
 }) {
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [activeCategoryFilter, setActiveCategoryFilter] = useState(null);
+  const svgContainerRef = useRef(null);
 
-  const selectedRoom = rooms.find(r => r.roomId === selectedId) || rooms[0] || null;
+  const selectedRoom = rooms.find(r => r.roomId === selectedId) || rooms[0];
 
-  // Активные категории помещений
   const activeCategories = useMemo(() => {
-    const map = new Map();
+    const counts = {};
     rooms.forEach(r => {
-      const cat = getRoomCategory(r);
-      if (!map.has(cat.id)) {
-        map.set(cat.id, { ...cat, count: 0 });
-      }
-      map.get(cat.id).count++;
+      const catId = r.categoryId || detectRoomCategoryId(r);
+      counts[catId] = (counts[catId] || 0) + 1;
     });
-    return Array.from(map.values());
+    return Object.entries(counts)
+      .map(([id, count]) => ({ ...ROOM_CATEGORIES[id], count }))
+      .sort((a, b) => b.count - a.count);
   }, [rooms]);
 
-  return (
-    <div className="p-4 flex flex-col flex-1 gap-3">
-      {/* Палитра-легенда категорий СП */}
-      <CategoryLegend
-        activeCategories={activeCategories}
-        totalRoomsCount={rooms.length}
-        activeCategoryFilter={activeCategoryFilter}
-        onSelectCategoryFilter={setActiveCategoryFilter}
-      />
+  const handleWheel = (e) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.1 : 0.1;
+    setZoom(z => Math.min(Math.max(0.4, +(z + delta).toFixed(2)), 3.0));
+  };
 
-      <div className="grid grid-cols-12 gap-4 flex-1">
-        {/* Карта этажа (75% ширины экрана = 9 колонок) */}
-        <div className="col-span-9 p-4 rounded-2xl bg-[#0b192c] border border-[#1e3a5f] flex flex-col min-h-[580px]">
-          <PlanCanvas
-            rooms={rooms}
-            selectedId={selectedId}
-            onSelectRoom={onSelectRoom}
-            activeFloor={activeFloor}
-            currentNetHeight={currentNetHeight}
-            activeCategoryFilter={activeCategoryFilter}
-          />
+  const handleMouseDown = (e) => {
+    if (e.button !== 0) return;
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+  };
+
+  const handleMouseMove = (e) => {
+    if (!isDragging) return;
+    setPan({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
+  };
+
+  const handleMouseUp = () => setIsDragging(false);
+
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setActiveCategoryFilter(null);
+  };
+
+  return (
+    <div className="p-6 grid grid-cols-12 gap-5 flex-1 min-h-0">
+      {/* 2D-ЧЕРТЕЖ НА БЕЛОМ ЛИСТЕ */}
+      <div className="col-span-12 lg:col-span-8 rounded-xl bg-white border border-slate-200 flex flex-col overflow-hidden relative min-h-[600px]">
+        {/* Верхняя панель управления картой */}
+        <div className="z-20 bg-[#F8FAFC] border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="font-bold text-slate-900 truncate">
+              {activeFloor?.name || 'План этажа'}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="font-mono tabular-nums text-slate-600">
+              Δh = {currentNetHeight} м
+            </span>
+            <span className="hidden sm:inline text-slate-400">·</span>
+            <span className="hidden sm:inline text-slate-500">
+              {rooms.length} пом.
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {rooms.length > 0 && (
+              <button
+                type="button"
+                onClick={onVerifyAllRooms}
+                className="px-2.5 py-1 rounded-md bg-white hover:bg-emerald-50 text-emerald-800 border border-slate-200 hover:border-emerald-300 text-[11px] font-semibold flex items-center gap-1 transition-colors mr-1"
+                title="Подтвердить расчеты ИИ для всех помещений этажа"
+              >
+                <CheckCheck className="w-3.5 h-3.5 text-emerald-700" />
+                Подтвердить все
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setZoom(z => Math.min(3.0, +(z + 0.2).toFixed(2)))}
+              className="p-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors"
+              title="Приблизить"
+              aria-label="Приблизить план"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(z => Math.max(0.4, +(z - 0.2).toFixed(2)))}
+              className="p-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors"
+              title="Отдалить"
+              aria-label="Отдалить план"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={resetView}
+              className="p-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors"
+              title="Сбросить масштаб"
+              aria-label="Сбросить масштаб"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-2 py-1 text-[11px] font-mono tabular-nums text-slate-600">
+              {Math.round(zoom * 100)}%
+            </span>
+          </div>
         </div>
 
-        {/* Боковой инспектор комнаты (25% = 3 колонки) */}
-        <RoomInspector
+        {/* Фильтр категорий помещений */}
+        {rooms.length > 0 && (
+          <CategoryLegend
+            activeCategories={activeCategories}
+            totalRoomsCount={rooms.length}
+            activeCategoryFilter={activeCategoryFilter}
+            onSelectCategoryFilter={setActiveCategoryFilter}
+          />
+        )}
+
+        {/* Полотно чертежа */}
+        <PlanCanvas
+          rooms={rooms}
           selectedRoom={selectedRoom}
-          onUpdateRoom={(field, value) => selectedRoom && onUpdateRoom(selectedRoom.roomId, field, value)}
-          onAiValidate={onAiValidate}
-          onGoToEstimate={onGoToEstimate}
-          grandTotal={grandTotal}
+          onSelectRoom={onSelectRoom}
+          activeCategoryFilter={activeCategoryFilter}
+          zoom={zoom}
+          pan={pan}
+          isDragging={isDragging}
+          onWheel={handleWheel}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          svgContainerRef={svgContainerRef}
+          onLoadDemoRooms={onLoadDemoRooms}
         />
       </div>
+
+      {/* ИНСПЕКТОР ПРОВЕРКИ РАСЧЕТА ИИ-АГЕНТА */}
+      <RoomInspector
+        selectedRoom={selectedRoom}
+        onUpdateRoom={(field, value) => selectedRoom && onUpdateRoom(selectedRoom.roomId, field, value)}
+        onVerifyRoom={(status, note) => selectedRoom && onVerifyRoom(selectedRoom.roomId, status, note)}
+        onOpenNormative={onOpenNormative}
+        onAiValidate={onAiValidate}
+        onGoToEstimate={onGoToEstimate}
+        grandTotal={grandTotal}
+      />
     </div>
   );
 }

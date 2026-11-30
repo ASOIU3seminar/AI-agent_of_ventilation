@@ -1,19 +1,21 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import axios from 'axios';
 
-// Компоненты разметки и KPI
+// Компоненты разметки, KPI и PWA
 import { Sidebar } from './components/layout/Sidebar.jsx';
 import { Header } from './components/layout/Header.jsx';
 import { KpiCards } from './components/kpi/KpiCards.jsx';
 import { AlertBanner } from './components/common/AlertBanner.jsx';
+import { OfflineIndicator } from './components/common/OfflineIndicator.jsx';
 
-// Страницы инженерных модулей
+// Страницы модулей
 import { MapPage } from './pages/MapPage.jsx';
 import { FloorsPage } from './pages/FloorsPage.jsx';
 import { ExplicationPage } from './pages/ExplicationPage.jsx';
 import { EstimatePage } from './pages/EstimatePage.jsx';
+import { HistoryAndNormsPage } from './pages/HistoryAndNormsPage.jsx';
 
-// Утилиты и нормативный движок
+// Утилиты, нормативный движок и журнал истории
 import { calcNetHeight } from './utils/elevations.js';
 import { evaluateRoomNorms, auditFloorVentilation } from './utils/normsEngine.js';
 import { buildHvacEstimate } from './utils/estimateCalc.js';
@@ -28,12 +30,23 @@ import {
   applyPlanEvidenceFallback,
   pickPreferredModel
 } from './utils/localLlmClient.js';
+import {
+  loadHistory,
+  appendHistoryEntry,
+  deleteHistoryEntry,
+  clearHistory,
+  loadCustomNormatives,
+  saveCustomNormative,
+  deleteCustomNormative
+} from './utils/historyStore.js';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/hvac';
 
 export function App() {
   const [cadFile, setCadFile] = useState(null);
   const [activeTab, setActiveTab] = useState('map');
+  const [historySubSection, setHistorySubSection] = useState('history');
+  const [highlightedNormCode, setHighlightedNormCode] = useState('');
 
   // Поэтапное управление этажами
   const [floors, setFloors] = useState([
@@ -47,6 +60,10 @@ export function App() {
   // Комнаты и выбор
   const [rawRooms, setRawRooms] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+
+  // Журнал истории запросов и пользовательские нормативы
+  const [historyEntries, setHistoryEntries] = useState(() => loadHistory());
+  const [customNormatives, setCustomNormatives] = useState(() => loadCustomNormatives());
 
   // Статусные сообщения
   const [error, setError] = useState('');
@@ -63,6 +80,10 @@ export function App() {
     progress: '',
     error: ''
   });
+
+  const logHistory = useCallback((entry) => {
+    setHistoryEntries(appendHistoryEntry(entry));
+  }, []);
 
   const handleCheckLlm = useCallback(async (endpointOverride) => {
     const targetEndpoint = typeof endpointOverride === 'string' ? endpointOverride : llmConfig.endpoint;
@@ -109,6 +130,15 @@ export function App() {
 
   const floorAudit = useMemo(() => auditFloorVentilation(rooms), [rooms]);
   const estimate = useMemo(() => buildHvacEstimate(rooms), [rooms]);
+
+  const verifiedCount = useMemo(
+    () => rooms.filter(r => r.verificationStatus === 'verified').length,
+    [rooms]
+  );
+  const flaggedCount = useMemo(
+    () => rooms.filter(r => r.verificationStatus === 'flagged').length,
+    [rooms]
+  );
 
   // Управление этажами
   const handleUpdateFloor = (floorId, field, value) => {
@@ -157,7 +187,7 @@ export function App() {
 
   const handleDeleteFloor = (floorId) => {
     if (floors.length <= 1) {
-      setError('Нельзя удалить единственный оставшийся этаж здания!');
+      setError('Нельзя удалить единственный оставшийся этаж здания.');
       return;
     }
     const filtered = floors.filter(f => f.id !== floorId);
@@ -170,11 +200,29 @@ export function App() {
 
   // Загрузка демо-плана
   const handleLoadDemoRooms = () => {
-    const demo = generateDemoRoomsForFloor(activeFloor);
+    const demo = generateDemoRoomsForFloor(activeFloor).map(r => ({
+      ...r,
+      verificationStatus: 'pending'
+    }));
+    const evaluated = demo.map(r => evaluateRoomNorms(r, currentNetHeight));
+    const audit = auditFloorVentilation(evaluated);
+
     setRawRooms(demo);
     setSelectedId(demo[0].roomId);
     setError('');
-    setSuccessMsg(`Загружен демонстрационный план этажа «${activeFloor.name}» (${demo.length} помещений). Рассчитаны кратности по СП 60.13330.`);
+    setSuccessMsg(`Загружен демонстрационный план «${activeFloor.name}» (${demo.length} помещений). Выберите помещение на плане для проверки расчета ИИ.`);
+
+    logHistory({
+      type: 'demo_load',
+      title: `Демонстрационный расчет ИИ: ${activeFloor.name}`,
+      status: 'success',
+      source: 'Движок СП 60.13330',
+      floorName: activeFloor.name,
+      roomsCount: demo.length,
+      totalSupply: audit.generalSupply,
+      totalExhaust: audit.generalExhaust,
+      summary: `Сформированы расчеты для ${demo.length} типовых помещений (Δh = ${currentNetHeight} м) для верификации пользователем.`
+    });
   };
 
   // Запуск анализа помещений через локальную LLM (Ollama) с фолбэком на CAD-слои плана
@@ -196,12 +244,37 @@ export function App() {
         }
       });
       setRawRooms(res.rooms);
+      const evaluated = res.rooms.map(r => evaluateRoomNorms(r, r.customHeight || currentNetHeight));
+      const audit = auditFloorVentilation(evaluated);
       setLlmStatus(prev => ({ ...prev, analyzing: false, connected: true, progress: '', error: '' }));
       setSuccessMsg(
-        `Локальная LLM (${res.model}) проанализировала ${res.analyzedCount} помещений по данным OCG-слоев чертежа (санприборы, мебель, окна, кратность СП 60.13330).`
+        `Локальный ИИ-агент (${res.model}) проанализировал ${res.analyzedCount} помещений. Проверьте выводы в инспекторе.`
       );
+      logHistory({
+        type: 'llm_analysis',
+        title: `Анализ помещений локальной LLM (${res.model})`,
+        status: 'success',
+        source: 'Ollama LLM',
+        model: res.model,
+        floorName: floorObj?.name || activeFloor?.name || '',
+        fileName: cadFile?.name || '',
+        roomsCount: res.analyzedCount,
+        totalSupply: audit.generalSupply,
+        totalExhaust: audit.generalExhaust,
+        summary: `ИИ-агент определил категории, приборы, окна и кратности для ${res.analyzedCount} помещений.`,
+        details: evaluated.slice(0, 12).map(r => ({
+          number: r.number,
+          name: r.rawName,
+          norm: r.normCode,
+          supply: r.requiredSupplyAir,
+          exhaust: r.requiredExhaustAir,
+          reasoning: r.llmReasoning || r.conditionsSummary
+        }))
+      });
     } catch (err) {
       const fallbackRooms = applyPlanEvidenceFallback(targetRooms);
+      const evaluated = fallbackRooms.map(r => evaluateRoomNorms(r, r.customHeight || currentNetHeight));
+      const audit = auditFloorVentilation(evaluated);
       setRawRooms(fallbackRooms);
       setLlmStatus(prev => ({
         ...prev,
@@ -212,8 +285,21 @@ export function App() {
       }));
       const hasLayers = fallbackRooms.some(r => r.planEvidence?.hasVectorLayers);
       setError(
-        `Локальная Ollama недоступна (${err.message}). ${hasLayers ? 'Применен резервный разбор векторных OCG-слоев плана PDF — проверьте параметры в инспекторе или запустите ollama serve.' : 'Запустите ollama serve локально и укажите адрес сервера в настройках Ollama.'}`
+        `Локальная Ollama недоступна (${err.message}). ${hasLayers ? 'Применен резервный разбор векторных OCG-слоев PDF — проверьте выводы в инспекторе.' : 'Запустите ollama serve локально или проверьте базовый расчет СП.'}`
       );
+      logHistory({
+        type: 'llm_analysis',
+        title: 'Запрос к локальной LLM (резервный режим OCG)',
+        status: 'warning',
+        source: hasLayers ? 'OCG-слои PDF' : 'Базовый СП 60.13330',
+        model: llmConfig.model,
+        floorName: floorObj?.name || activeFloor?.name || '',
+        fileName: cadFile?.name || '',
+        roomsCount: fallbackRooms.length,
+        totalSupply: audit.generalSupply,
+        totalExhaust: audit.generalExhaust,
+        summary: `Ollama недоступна (${err.message}). Выполнен детерминированный разбор по СП и OCG-слоям чертежа.`
+      });
     }
   };
 
@@ -250,17 +336,38 @@ export function App() {
       }
 
       if (extracted && extracted.length > 0) {
-        const enriched = applyPlanEvidenceFallback(extracted);
+        const enriched = applyPlanEvidenceFallback(extracted).map(r => ({
+          ...r,
+          verificationStatus: 'pending'
+        }));
+        const h = floorInfo?.height || currentNetHeight;
+        const evaluated = enriched.map(r => evaluateRoomNorms(r, r.customHeight || h));
+        const audit = auditFloorVentilation(evaluated);
+
         setRawRooms(enriched);
         setSelectedId(enriched[0].roomId);
 
         const stats = floorInfo?.layerStats;
         const layerSummary = stats
-          ? ` Слои плана: санприборы ${stats.sanitary}, мебель ${stats.furniture}, парковка ${stats.parking}, окна ${stats.windows}.`
+          ? ` Слои PDF: санприборы ${stats.sanitary}, мебель ${stats.furniture}, парковка ${stats.parking}, окна ${stats.windows}.`
           : '';
         setSuccessMsg(
-          `Загружен чертеж «${file.name}» (${floorInfo?.name || 'План этажа'}). Извлечено ${enriched.length} помещений, Δh = ${floorInfo?.height || 3.6} м.${layerSummary}`
+          `Загружен чертеж «${file.name}» (${floorInfo?.name || 'План этажа'}). Извлечено ${enriched.length} помещений, Δh = ${h} м.${layerSummary}`
         );
+
+        logHistory({
+          type: 'pdf_upload',
+          title: `Разбор чертежа PDF: ${file.name}`,
+          status: 'success',
+          source: 'PDF + OCG-экстрактор',
+          floorName: floorInfo?.name || activeFloor?.name || '',
+          fileName: file.name,
+          roomsCount: enriched.length,
+          totalSupply: audit.generalSupply,
+          totalExhaust: audit.generalExhaust,
+          summary: `Извлечено ${enriched.length} помещений (Δh = ${h} м).${layerSummary}`,
+          details: stats || null
+        });
 
         if (llmConfig.autoAnalyzeOnUpload) {
           const conn = await handleCheckLlm();
@@ -277,7 +384,7 @@ export function App() {
           if (backendRooms.length > 0) {
             setRawRooms(backendRooms);
             setSelectedId(backendRooms[0].roomId);
-            setSuccessMsg(`Распознано через CAD-экстрактор: ${backendRooms.length} комнат.`);
+            setSuccessMsg(`Распознано через CAD-экстрактор: ${backendRooms.length} помещений.`);
             return;
           }
         } catch {}
@@ -285,11 +392,19 @@ export function App() {
         const demo = generateDemoRoomsForFloor(activeFloor);
         setRawRooms(demo);
         setSelectedId(demo[0].roomId);
-        setSuccessMsg(`В загруженном файле не найдена таблица экспликации — загружен типовой план (${demo.length} комнат).`);
+        setSuccessMsg(`В файле «${file.name}» не найдена таблица экспликации — загружен типовой план (${demo.length} помещений).`);
       }
     } catch (err) {
       console.error('PDF Parse Error:', err);
       setError(`Ошибка парсинга PDF: ${err.message}`);
+      logHistory({
+        type: 'pdf_upload',
+        title: `Ошибка чтения PDF: ${file.name}`,
+        status: 'error',
+        source: 'PDF-парсер',
+        fileName: file.name,
+        summary: err.message
+      });
     }
   };
 
@@ -309,12 +424,67 @@ export function App() {
     );
   };
 
+  const handleVerifyRoom = (roomId, status, noteOverride) => {
+    const target = rooms.find(r => r.roomId === roomId);
+    setRawRooms(prev =>
+      prev.map(r => {
+        if (r.roomId !== roomId) return r;
+        return {
+          ...r,
+          verificationStatus: status,
+          reviewerNote: noteOverride !== undefined ? noteOverride : r.reviewerNote
+        };
+      })
+    );
+
+    if (target && (status === 'verified' || status === 'flagged')) {
+      const label = status === 'verified' ? 'Подтвержден расчет ИИ' : 'Отмечено расхождение в расчете ИИ';
+      setError('');
+      setSuccessMsg(`${label} для помещения № ${target.number} («${target.rawName}»).`);
+      logHistory({
+        type: 'verification',
+        title: `${label}: № ${target.number}`,
+        status: status === 'verified' ? 'success' : 'warning',
+        source: 'Проверка инженером',
+        floorName: activeFloor?.name || '',
+        roomsCount: 1,
+        totalSupply: target.requiredSupplyAir,
+        totalExhaust: target.requiredExhaustAir,
+        summary: `${target.rawName} — ${target.normCode} (П=${target.requiredSupplyAir} / В=${target.requiredExhaustAir} м³/ч)${noteOverride ? `. Комментарий: ${noteOverride}` : ''}`
+      });
+    }
+  };
+
+  const handleVerifyAllRooms = () => {
+    if (rooms.length === 0) return;
+    setRawRooms(prev => prev.map(r => ({ ...r, verificationStatus: 'verified' })));
+    setError('');
+    setSuccessMsg(`Подтверждены расчеты ИИ для всех ${rooms.length} помещений этажа «${activeFloor?.name}».`);
+    logHistory({
+      type: 'verification',
+      title: `Массовое подтверждение расчетов ИИ (${rooms.length} пом.)`,
+      status: 'success',
+      source: 'Проверка инженером',
+      floorName: activeFloor?.name || '',
+      roomsCount: rooms.length,
+      totalSupply: floorAudit.generalSupply,
+      totalExhaust: floorAudit.generalExhaust,
+      summary: `Все ${rooms.length} помещений этажа отмечены как проверенные и соответствующие СП.`
+    });
+  };
+
+  const handleOpenNormative = (normCode) => {
+    setHighlightedNormCode(normCode || '');
+    setHistorySubSection('norms');
+    setActiveTab('history');
+  };
+
   const handleAiValidateRoom = (roomId) => {
     const target = rooms.find(r => r.roomId === roomId);
     if (!target) return;
     setError('');
     setSuccessMsg(
-      `Аудит № ${target.number} («${target.rawName}»): ${target.normCode}. Кратность: Kпр=${target.supplyExchangeRate} / Kвыт=${target.exhaustExchangeRate} ч⁻¹ (${target.calculationMethod}). Приток ${target.requiredSupplyAir} м³/ч, вытяжка ${target.requiredExhaustAir} м³/ч.`
+      `Сводка СП для № ${target.number} («${target.rawName}»): ${target.normCode}. Кратность Kпр=${target.supplyExchangeRate} / Kвыт=${target.exhaustExchangeRate} ч⁻¹ (${target.calculationMethod}). Приток ${target.requiredSupplyAir} м³/ч, вытяжка ${target.requiredExhaustAir} м³/ч.`
     );
   };
 
@@ -325,10 +495,7 @@ export function App() {
     );
   };
 
-  // Автоматическая компенсация дефицита притока (вытяжка с/у и ПУИ) через коридоры МОП
   const handleAutoCompensateMop = () => {
-    const steadyRooms = rooms.filter(r => !r.isSmokeProtection);
-    // Считаем без текущей компенсации
     const baseRooms = rawRooms.map(r => evaluateRoomNorms({ ...r, compensatedSupplyAdd: 0 }, r.customHeight || currentNetHeight));
     const baseSteady = baseRooms.filter(r => !r.isSmokeProtection);
     const sup = baseSteady.reduce((s, r) => s + r.requiredSupplyAir, 0);
@@ -357,12 +524,23 @@ export function App() {
       })
     );
     setError('');
-    setSuccessMsg(`Дефицит ${deficit} м³/ч скомпенсирован подачей притока в зоны МОП/коридоры (${mopRooms.length} пом.) пропорционально площади.`);
+    setSuccessMsg(`Дефицит ${deficit} м³/ч скомпенсирован подачей притока в зоны МОП (${mopRooms.length} пом.).`);
+    logHistory({
+      type: 'balance',
+      title: `Компенсация дефицита притока через МОП (+${deficit} м³/ч)`,
+      status: 'success',
+      source: 'Балансировщик СП 60.13330',
+      floorName: activeFloor?.name || '',
+      roomsCount: mopRooms.length,
+      totalSupply: sup + deficit,
+      totalExhaust: exh,
+      summary: `Распределен компенсационный приток +${deficit} м³/ч по ${mopRooms.length} коридорам/холлам пропорционально площади.`
+    });
   };
 
   const handleExportExcel = () => {
     if (rooms.length === 0) {
-      setError('Сначала загрузите PDF-план или сформируйте перечень помещений!');
+      setError('Сначала загрузите PDF-план или сформируйте перечень помещений.');
       return;
     }
     exportHovsToExcel({
@@ -373,7 +551,19 @@ export function App() {
       fileName: cadFile?.name
     });
     setError('');
-    setSuccessMsg('Полная ведомость ХОВС (с кратностями Kпр/Kвыт, условиями СП 60.13330 и аудитом) выгружена в Excel!');
+    setSuccessMsg('Полная ведомость ХОВС (ГОСТ 21.602, кратности СП 60.13330 и смета ОВиК) выгружена в Excel.');
+    logHistory({
+      type: 'export',
+      title: `Экспорт ведомости ХОВС в Excel (${activeFloor?.name || 'Этаж'})`,
+      status: 'success',
+      source: 'ГОСТ 21.602 Экспорт',
+      floorName: activeFloor?.name || '',
+      fileName: cadFile?.name || '',
+      roomsCount: rooms.length,
+      totalSupply: floorAudit.generalSupply,
+      totalExhaust: floorAudit.generalExhaust,
+      summary: `Выгружено ${rooms.length} помещений (подтверждено: ${verifiedCount}, расхождений: ${flaggedCount}). Смета: ${estimate.grandTotal.toLocaleString('ru-RU')} ₽.`
+    });
   };
 
   const totalArea = rooms.reduce((s, r) => s + r.area, 0).toFixed(2);
@@ -382,22 +572,32 @@ export function App() {
   const totalExhaust = floorAudit.generalExhaust;
 
   return (
-    <div className="min-h-screen flex w-full bg-[#040d1a] text-slate-100 font-sans">
-      {/* 1. Компактный модульный сайдбар */}
+    <div className="min-h-screen flex w-full bg-white text-slate-900">
+      {/* 1. Навигационный сайдбар */}
       <Sidebar
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          if (tab === 'history') {
+            setHighlightedNormCode('');
+          }
+        }}
         roomsCount={rooms.length}
+        verifiedCount={verifiedCount}
+        flaggedCount={flaggedCount}
         floorsCount={floors.length}
         systemsCount={estimate.systems.length}
+        historyCount={historyEntries.length}
         activeFloor={activeFloor}
         currentNetHeight={currentNetHeight}
       />
 
-      {/* 2. Основная рабочая область */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      {/* 2. Основная белая рабочая область */}
+      <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
+        <OfflineIndicator />
+
         <Header
           activeFloorId={activeFloorId}
           onSelectFloorId={setActiveFloorId}
@@ -419,6 +619,8 @@ export function App() {
 
         <KpiCards
           roomsCount={rooms.length}
+          verifiedCount={verifiedCount}
+          flaggedCount={flaggedCount}
           currentNetHeight={currentNetHeight}
           totalArea={totalArea}
           totalVol={totalVol}
@@ -427,7 +629,7 @@ export function App() {
           grandTotal={estimate.grandTotal}
         />
 
-        {/* ВКЛАДКА 1: 2D-ПЛАН И КАРТА ПОМЕЩЕНИЙ */}
+        {/* ВКЛАДКА 1: 2D-ПЛАН И ПРОВЕРКА РАСЧЕТОВ ИИ */}
         {activeTab === 'map' && (
           <MapPage
             rooms={rooms}
@@ -436,13 +638,17 @@ export function App() {
             activeFloor={activeFloor}
             currentNetHeight={currentNetHeight}
             onUpdateRoom={handleUpdateRoom}
+            onVerifyRoom={handleVerifyRoom}
+            onVerifyAllRooms={handleVerifyAllRooms}
+            onOpenNormative={handleOpenNormative}
             onAiValidate={handleAiValidateRoom}
             onGoToEstimate={() => setActiveTab('estimate')}
             grandTotal={estimate.grandTotal}
+            onLoadDemoRooms={handleLoadDemoRooms}
           />
         )}
 
-        {/* ВКЛАДКА 2: ПОЭТАПНЫЙ КОНСТРУКТОР ЭТАЖЕЙ */}
+        {/* ВКЛАДКА 2: ЭТАЖИ И ВЫСОТНЫЕ ОТМЕТКИ */}
         {activeTab === 'floors' && (
           <FloorsPage
             floors={floors}
@@ -455,7 +661,7 @@ export function App() {
           />
         )}
 
-        {/* ВКЛАДКА 3: ЭКСПЛИКАЦИЯ И НОРМАТИВНЫЙ БАЛАНС */}
+        {/* ВКЛАДКА 3: ЭКСПЛИКАЦИЯ И ПРОВЕРКА СП */}
         {activeTab === 'table' && (
           <ExplicationPage
             rooms={rooms}
@@ -465,7 +671,8 @@ export function App() {
             totalSupply={totalSupply}
             totalExhaust={totalExhaust}
             onSelectRoom={(id) => { setSelectedId(id); setActiveTab('map'); }}
-            onAiValidate={handleAiValidateRoom}
+            onVerifyRoom={handleVerifyRoom}
+            onOpenNormative={handleOpenNormative}
             onBalanceAir={handleBalanceAir}
             onAutoCompensateMop={handleAutoCompensateMop}
           />
@@ -476,6 +683,26 @@ export function App() {
           <EstimatePage
             estimate={estimate}
             onExportExcel={handleExportExcel}
+          />
+        )}
+
+        {/* ВКЛАДКА 5: ИСТОРИЯ ЗАПРОСОВ И ДОКУМЕНТЫ ГОСТ/СП */}
+        {activeTab === 'history' && (
+          <HistoryAndNormsPage
+            initialSection={historySubSection}
+            highlightedNormCode={highlightedNormCode}
+            historyEntries={historyEntries}
+            customNormatives={customNormatives}
+            onDeleteHistoryEntry={(id) => setHistoryEntries(deleteHistoryEntry(id))}
+            onClearHistory={() => setHistoryEntries(clearHistory())}
+            onSaveCustomNormative={(doc) => {
+              setCustomNormatives(saveCustomNormative(doc));
+              setSuccessMsg(`Нормативный документ «${doc.code}» добавлен в локальную библиотеку.`);
+            }}
+            onDeleteCustomNormative={(id) => {
+              setCustomNormatives(deleteCustomNormative(id));
+              setSuccessMsg('Пользовательский нормативный документ удален.');
+            }}
           />
         )}
       </main>

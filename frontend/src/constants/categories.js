@@ -1,120 +1,121 @@
-// Классификатор и цветовая палитра категорий помещений СП 60.13330 / СП 118.13330 / СП 113.13330 / СП 7.13130
+// Классификатор и светлая архитектурная палитра категорий помещений
+// СП 60.13330 / СП 118.13330 / СП 113.13330 / СП 7.13130
 export const ROOM_CATEGORIES = {
   parking: {
     id: 'parking',
     label: 'Автостоянка / Паркинг',
-    color: '#f59e0b', // Amber
-    fill: 'rgba(245, 158, 11, 0.22)',
-    border: '#f59e0b',
-    badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+    color: '#B45309',
+    fill: '#FEF3C7',
+    border: '#D97706',
+    badge: 'bg-amber-50 text-amber-800 border-amber-300',
     tag: 'П-Паркинг / В-Паркинг'
   },
   bathroom: {
     id: 'bathroom',
     label: 'Санузлы и Душевые',
-    color: '#06b6d4', // Cyan
-    fill: 'rgba(6, 182, 212, 0.22)',
-    border: '#06b6d4',
-    badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
+    color: '#0E7490',
+    fill: '#ECFEFF',
+    border: '#0891B2',
+    badge: 'bg-cyan-50 text-cyan-800 border-cyan-300',
     tag: 'В-СУ'
   },
   cleaning: {
     id: 'cleaning',
     label: 'ПУИ / Уборочные',
-    color: '#6366f1', // Indigo
-    fill: 'rgba(99, 102, 241, 0.22)',
-    border: '#6366f1',
-    badge: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
+    color: '#4338CA',
+    fill: '#EEF2FF',
+    border: '#4F46E5',
+    badge: 'bg-indigo-50 text-indigo-800 border-indigo-300',
     tag: 'В-СУ'
   },
   waste: {
     id: 'waste',
     label: 'Мусорокамера (Изолир.)',
-    color: '#ec4899', // Pink
-    fill: 'rgba(236, 72, 153, 0.22)',
-    border: '#ec4899',
-    badge: 'bg-pink-500/20 text-pink-300 border-pink-500/40',
+    color: '#BE185D',
+    fill: '#FDF2F8',
+    border: '#DB2777',
+    badge: 'bg-pink-50 text-pink-800 border-pink-300',
     tag: 'В-Мусор'
   },
   server: {
     id: 'server',
     label: 'Серверная / ЦОД / ИБП',
-    color: '#8b5cf6', // Violet
-    fill: 'rgba(139, 92, 246, 0.22)',
-    border: '#8b5cf6',
-    badge: 'bg-violet-500/20 text-violet-300 border-violet-500/40',
+    color: '#6D28D9',
+    fill: '#F5F3FF',
+    border: '#7C3AED',
+    badge: 'bg-violet-50 text-violet-800 border-violet-300',
     tag: 'П-Тех / В-Тех'
   },
   electrical: {
     id: 'electrical',
     label: 'Электрощитовая / ГРЩ / СС',
-    color: '#a855f7', // Purple
-    fill: 'rgba(168, 85, 247, 0.22)',
-    border: '#a855f7',
-    badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+    color: '#7E22CE',
+    fill: '#FAF5FF',
+    border: '#9333EA',
+    badge: 'bg-purple-50 text-purple-800 border-purple-300',
     tag: 'В1-Тех'
   },
   technical: {
     id: 'technical',
     label: 'ИТП / Насосная / КНС / ДЭС',
-    color: '#f43f5e', // Rose
-    fill: 'rgba(244, 63, 94, 0.22)',
-    border: '#f43f5e',
-    badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+    color: '#BE123C',
+    fill: '#FFF1F2',
+    border: '#E11D48',
+    badge: 'bg-rose-50 text-rose-800 border-rose-300',
     tag: 'П1 / В1'
   },
   ventilation: {
     id: 'ventilation',
     label: 'Венткамера / ХЦ / АУПТ',
-    color: '#10b981', // Emerald
-    fill: 'rgba(16, 185, 129, 0.22)',
-    border: '#10b981',
-    badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+    color: '#047857',
+    fill: '#ECFDF5',
+    border: '#059669',
+    badge: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     tag: 'П1 / В1'
   },
   smokeLock: {
     id: 'smokeLock',
     label: 'Тамбур-шлюз ПД (Пожар)',
-    color: '#f97316', // Orange
-    fill: 'rgba(249, 115, 22, 0.22)',
-    border: '#f97316',
-    badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+    color: '#C2410C',
+    fill: '#FFF7ED',
+    border: '#EA580C',
+    badge: 'bg-orange-50 text-orange-800 border-orange-300',
     tag: 'ПД-Подпор'
   },
   kitchen: {
     id: 'kitchen',
     label: 'Кухня / Столовая / Буфет',
-    color: '#eab308', // Yellow
-    fill: 'rgba(234, 179, 8, 0.22)',
-    border: '#eab308',
-    badge: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40',
+    color: '#A16207',
+    fill: '#FEFCE8',
+    border: '#CA8A04',
+    badge: 'bg-yellow-50 text-yellow-800 border-yellow-300',
     tag: 'П1 / В-Кухня'
   },
   common: {
     id: 'common',
     label: 'МОП / Коридоры / Тамбуры',
-    color: '#0284c7', // Sky
-    fill: 'rgba(2, 132, 199, 0.22)',
-    border: '#0284c7',
-    badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+    color: '#0369A1',
+    fill: '#F0F9FF',
+    border: '#0284C7',
+    badge: 'bg-sky-50 text-sky-800 border-sky-300',
     tag: 'П1 / В1'
   },
   office: {
     id: 'office',
     label: 'Офис / Рабочее помещение',
-    color: '#3b82f6', // Blue
-    fill: 'rgba(59, 130, 246, 0.22)',
-    border: '#3b82f6',
-    badge: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
+    color: '#0F4C81',
+    fill: '#EFF6FF',
+    border: '#2563EB',
+    badge: 'bg-blue-50 text-blue-800 border-blue-300',
     tag: 'П1 / В1'
   },
   storage: {
     id: 'storage',
     label: 'Склад / Кладовая / Архив',
-    color: '#64748b', // Slate
-    fill: 'rgba(100, 116, 139, 0.22)',
-    border: '#64748b',
-    badge: 'bg-slate-500/20 text-slate-300 border-slate-500/40',
+    color: '#475569',
+    fill: '#F8FAFC',
+    border: '#64748B',
+    badge: 'bg-slate-100 text-slate-700 border-slate-300',
     tag: 'П1 / В1'
   }
 };
@@ -129,7 +130,20 @@ export function detectRoomCategoryId(room) {
   if (lower.includes('мусорокамер') || lower.includes('мусоросбор') || lower.includes('мусорн')) {
     return 'waste';
   }
-  if (lower.includes('санузел') || lower.includes('уборн') || lower.includes('туалет') || lower.includes('с/у') || lower.includes('душев')) {
+  if (
+    lower.includes('санузел') ||
+    lower.includes('уборн') ||
+    lower.includes('туалет') ||
+    lower.includes('с/у') ||
+    lower.includes('душев') ||
+    lower.includes('умывальн') ||
+    lower.includes('писсуар') ||
+    lower.includes('раковин') ||
+    ((Number(room.toilets) > 0 || Number(room.urinals) > 0 || Number(room.showers) > 0 || Number(room.sinks) > 0) &&
+      !lower.includes('кухн') &&
+      !lower.includes('пуи') &&
+      !lower.includes('убороч'))
+  ) {
     return 'bathroom';
   }
   if (hasWord(lower, 'пуи') || lower.includes('уборочн') || lower.includes('уборка')) {

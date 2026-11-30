@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#FFFFFF"/>
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="10"/>
+  <!-- Architectural grid lines -->
+  <line x1="128" y1="96" x2="128" y2="416" stroke="#E2E8F0" stroke-width="6"/>
+  <line x1="256" y1="96" x2="256" y2="416" stroke="#E2E8F0" stroke-width="6"/>
+  <line x1="384" y1="96" x2="384" y2="416" stroke="#E2E8F0" stroke-width="6"/>
+  <line x1="96" y1="192" x2="416" y2="192" stroke="#E2E8F0" stroke-width="6"/>
+  <line x1="96" y1="320" x2="416" y2="320" stroke="#E2E8F0" stroke-width="6"/>
+  <!-- Airflow duct & precision emblem -->
+  <path d="M128 192 H304 C338 192 364 166 364 134 C364 108 344 92 318 92 C292 92 276 110 276 130" fill="none" stroke="#0F4C81" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M128 264 H356 C384 264 404 284 404 312 C404 340 384 360 356 360 C332 360 314 342 314 322" fill="none" stroke="#0F4C81" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M128 336 H244" fill="none" stroke="#0F4C81" stroke-width="26" stroke-linecap="round"/>
+  <!-- Verification badge checkmark -->
+  <circle cx="384" cy="144" r="56" fill="#0F4C81"/>
+  <path d="M356 144 L376 164 L414 124" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

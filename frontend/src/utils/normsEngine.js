@@ -1,4 +1,5 @@
 import { detectRoomCategoryId } from '../constants/categories.js';
+import { resolveNormativeSources } from '../constants/normativesLibrary.js';
 
 // Нормативный движок расчета воздухообмена и кратностей:
 // СП 60.13330.2020, СП 118.13330.2022, СП 113.13330.2016, СП 7.13130.2013, СП 41-101-95, СанПиН 1.2.3685-21
@@ -586,6 +587,549 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   const hasWarning = auditFindings.some(f => f.severity === 'warning');
   const auditStatus = hasCritical ? 'critical' : (hasWarning ? 'warning' : 'ok');
 
+  // --- ВСЕ ВАРИАНТЫ РАСЧЕТА (ФОРМУЛЫ С ПОДСТАВЛЕННЫМИ ЧИСЛАМИ) ДЛЯ ПРОВЕРКИ ИИ-АГЕНТА ---
+  const makeVariant = (id, label, formula, sup, exh, normRef, selected = false, note = '') => ({
+    id,
+    label,
+    formula,
+    supply: Math.round(sup),
+    exhaust: Math.round(exh),
+    supplyK: volume > 0 ? +(sup / volume).toFixed(2) : 0,
+    exhaustK: volume > 0 ? +(exh / volume).toFixed(2) : 0,
+    normRef,
+    selected: Boolean(selected),
+    note
+  });
+
+  const calculationVariants = [];
+
+  if (useManualRates) {
+    calculationVariants.push(
+      makeVariant(
+        'manual',
+        'Ручная уставка проверяющего',
+        `Lпр = ${customSupplyK} × ${volume} = ${Math.round(volume * Math.max(0, customSupplyK))} м³/ч; Lвыт = ${customExhaustK} × ${volume} = ${Math.round(volume * Math.max(0, customExhaustK))} м³/ч`,
+        Math.round(volume * Math.max(0, customSupplyK)),
+        Math.round(volume * Math.max(0, customExhaustK)),
+        'СП 60.13330.2020 (ручная корректировка)',
+        true,
+        'Применена ручная кратность поверх автоматического расчета ИИ'
+      )
+    );
+  }
+  if (useLlmRates) {
+    const lsk = Math.max(0, Number(rawRoom.llmSupplyK) || 0);
+    const lek = Math.max(0, Number(rawRoom.llmExhaustK) || 0);
+    calculationVariants.push(
+      makeVariant(
+        'llm',
+        `Расчет локальной LLM (${rawRoom.llmModel || 'Ollama'})`,
+        `Lпр = ${lsk} × ${volume} = ${Math.round(volume * lsk)} м³/ч; Lвыт = ${lek} × ${volume} = ${Math.round(volume * lek)} м³/ч`,
+        Math.round(volume * lsk),
+        Math.round(volume * lek),
+        rawRoom.llmNormCode || 'СП 60.13330.2020 (LLM)',
+        !useManualRates,
+        rawRoom.llmReasoning || 'Кратность предложена локальной LLM'
+      )
+    );
+  }
+
+  const autoSelected = !useManualRates && !useLlmRates;
+
+  if (lower.includes('рампа')) {
+    const encExh = Math.round(volume * 2.5);
+    const encSup = Math.round(volume * 2.0);
+    calculationVariants.push(
+      makeVariant(
+        'ramp-enclosed',
+        'Закрытая отапливаемая рампа (разрежение -20%)',
+        `Lвыт = 2.5 × ${volume} = ${encExh} м³/ч; Lпр = 2.0 × ${volume} = ${encSup} м³/ч`,
+        encSup,
+        encExh,
+        'СП 113.13330.2016 п. 6.3',
+        autoSelected && isEnclosedRamp
+      ),
+      makeVariant(
+        'ramp-open',
+        'Открытая рампа с воздушно-тепловой завесой (ВТЗ)',
+        'Lпр = 0 м³/ч; Lвыт = 0 м³/ч (естественное проветривание + ВТЗ)',
+        0,
+        0,
+        'СП 113.13330.2016 п. 6.3',
+        autoSelected && !isEnclosedRamp
+      )
+    );
+  } else if (catId === 'parking') {
+    const bySpacesRaw = parkingSpaces * 150;
+    const minK2 = Math.round(volume * 2.0);
+    const spExh = Math.max(bySpacesRaw, minK2);
+    const spSup = Math.round(spExh * 0.8);
+    const k3Exh = Math.round(volume * 3.0);
+    const k3Sup = Math.round(volume * 2.4);
+    const k5Exh = Math.round(volume * 5.0);
+    const k5Sup = Math.round(volume * 4.0);
+    calculationVariants.push(
+      makeVariant(
+        'parking-spaces',
+        `По числу машиномест (${parkingSpaces} м/м × 150, min K=2.0)`,
+        `Lвыт = max(${parkingSpaces}×150 = ${bySpacesRaw}, 2.0×${volume} = ${minK2}) = ${spExh} м³/ч; Lпр = 0.8×${spExh} = ${spSup} м³/ч`,
+        spSup,
+        spExh,
+        'СП 113.13330.2016 п. 6.3.1',
+        autoSelected && parkingCalcMode === 'spaces'
+      ),
+      makeVariant(
+        'parking-k3',
+        'По средней кратности паркинга (Kвыт=3.0 / Kпр=2.4)',
+        `Lвыт = 3.0 × ${volume} = ${k3Exh} м³/ч; Lпр = 2.4 × ${volume} = ${k3Sup} м³/ч`,
+        k3Sup,
+        k3Exh,
+        'СП 113.13330.2016',
+        autoSelected && parkingCalcMode === 'k3'
+      ),
+      makeVariant(
+        'parking-k5',
+        'По пиковой кратности ОНТП (Kвыт=5.0 / Kпр=4.0)',
+        `Lвыт = 5.0 × ${volume} = ${k5Exh} м³/ч; Lпр = 4.0 × ${volume} = ${k5Sup} м³/ч`,
+        k5Sup,
+        k5Exh,
+        'ОНТП-01-91 / СП 113.13330.2016',
+        autoSelected && parkingCalcMode === 'k5'
+      )
+    );
+  } else if (catId === 'waste') {
+    const byK2 = Math.round(volume * 2.0);
+    const finalW = Math.max(100, byK2);
+    calculationVariants.push(
+      makeVariant(
+        'waste-norm',
+        'Изолированная вытяжка с порогом min 100 м³/ч',
+        `Lвыт = max(100, 2.0 × ${volume} = ${byK2}) = ${finalW} м³/ч; Lпр = 0 м³/ч`,
+        0,
+        finalW,
+        'СП 54.13330.2022 / СП 31-108-2002',
+        autoSelected
+      ),
+      makeVariant(
+        'waste-k2',
+        'Чистая кратность K=2.0 ч⁻¹ (без порога 100 м³/ч)',
+        `Lвыт = 2.0 × ${volume} = ${byK2} м³/ч; Lпр = 0 м³/ч`,
+        0,
+        byK2,
+        'СП 54.13330.2022',
+        false,
+        byK2 < 100 ? 'Ниже нормативного минимума 100 м³/ч' : 'Совпадает с итоговым значением'
+      )
+    );
+  } else if (catId === 'bathroom') {
+    const byFix = (toilets * 50) + (urinals * 25) + (showers * 75) + (sinks * 20);
+    const fixClamped = Math.max(50, byFix);
+    const minKVal = lower.includes('душ') ? 5.0 : 3.0;
+    const byMinK = Math.round(volume * minKVal);
+    const combined = Math.max(fixClamped, byMinK);
+    const parts = [];
+    if (toilets > 0) parts.push(`${toilets}×50`);
+    if (urinals > 0) parts.push(`${urinals}×25`);
+    if (showers > 0) parts.push(`${showers}×75`);
+    if (sinks > 0) parts.push(`${sinks}×20`);
+    const sumExpr = parts.length > 0 ? parts.join(' + ') : '0';
+    calculationVariants.push(
+      makeVariant(
+        'bath-fixtures',
+        'По санитарным приборам (табл. 7.1, min 50 м³/ч)',
+        `Lвыт = max(50, ${sumExpr} = ${byFix}) = ${fixClamped} м³/ч; Lпр = 0 (переток)`,
+        0,
+        fixClamped,
+        'СП 118.13330.2022 табл. 7.1',
+        autoSelected && (!enforceSanitaryMinK || fixClamped >= byMinK)
+      ),
+      makeVariant(
+        'bath-mink',
+        `По минимальной кратности объема (K=${minKVal.toFixed(1)} ч⁻¹)`,
+        `Lвыт = ${minKVal.toFixed(1)} × ${volume} = ${byMinK} м³/ч; Lпр = 0 (переток)`,
+        0,
+        byMinK,
+        'СП 44.13330.2011 табл. 2',
+        autoSelected && enforceSanitaryMinK && byMinK > fixClamped
+      ),
+      makeVariant(
+        'bath-combined',
+        `Комбинированный с контролем min K=${minKVal.toFixed(1)}`,
+        `Lвыт = max(${fixClamped}, ${byMinK}) = ${combined} м³/ч; Lпр = 0`,
+        0,
+        combined,
+        'СП 118.13330.2022 / СП 44.13330.2011',
+        false,
+        enforceSanitaryMinK ? 'Контроль min K включен' : 'Для сравнения при просторном объеме'
+      )
+    );
+  } else if (catId === 'cleaning') {
+    const byK5 = Math.round(volume * 5.0);
+    const finalPui = Math.max(100, byK5);
+    calculationVariants.push(
+      makeVariant(
+        'cleaning-norm',
+        'По кратности K=5.0 ч⁻¹ с порогом min 100 м³/ч',
+        `Lвыт = max(100, 5.0 × ${volume} = ${byK5}) = ${finalPui} м³/ч; Lпр = 0 (переток)`,
+        0,
+        finalPui,
+        'СП 118.13330.2022 п. 7.2',
+        autoSelected
+      ),
+      makeVariant(
+        'cleaning-k5',
+        'Чистая кратность K=5.0 ч⁻¹ (без порога 100 м³/ч)',
+        `Lвыт = 5.0 × ${volume} = ${byK5} м³/ч; Lпр = 0`,
+        0,
+        byK5,
+        'СП 118.13330.2022 п. 7.2',
+        false,
+        byK5 < 100 ? 'Недостаточно по нормативу (требуется ≥ 100 м³/ч)' : 'Выше порога 100 м³/ч'
+      )
+    );
+  } else if (catId === 'server') {
+    const effQ = heatGainKw > 0 ? heatGainKw : +(area * 0.25).toFixed(1);
+    const coolSup = Math.max(60, Math.round(volume * 1.5));
+    const coolExh = Math.max(40, Math.round(volume * 1.0));
+    const heatRaw = calcHeatAssimilationFlow(effQ, deltaT);
+    const minK2 = Math.round(volume * 2.0);
+    const heatSup = Math.max(minK2, heatRaw);
+    const heatExh = Math.round(heatSup * 0.9);
+    calculationVariants.push(
+      makeVariant(
+        'server-cooling',
+        'С местным кондиционированием (подпор от пыли K=1.5/1.0)',
+        `Lпр = max(60, 1.5 × ${volume}) = ${coolSup} м³/ч; Lвыт = max(40, 1.0 × ${volume}) = ${coolExh} м³/ч`,
+        coolSup,
+        coolExh,
+        'СН 512-78 / СП 60.13330.2020',
+        autoSelected && hasLocalCooling
+      ),
+      makeVariant(
+        'server-heat',
+        `Ассимиляция теплоизбытков без кондиц. (Q=${effQ} кВт, Δt=${deltaT}°C)`,
+        `Lпр = max(2.0×${volume} = ${minK2}, 3600×${effQ}/(1.005×1.2×${deltaT}) = ${heatRaw}) = ${heatSup} м³/ч; Lвыт = 0.9×${heatSup} = ${heatExh} м³/ч`,
+        heatSup,
+        heatExh,
+        'СП 60.13330.2020 прил. И',
+        autoSelected && !hasLocalCooling
+      )
+    );
+  } else if (catId === 'electrical') {
+    const passiveExh = Math.max(30, Math.round(volume * 1.5));
+    const qRef = heatGainKw > 0 ? heatGainKw : +(Math.max(1, area * 0.08)).toFixed(1);
+    const heatRaw = calcHeatAssimilationFlow(qRef, deltaT);
+    const heatExh = Math.max(Math.round(volume * 1.5), heatRaw);
+    const heatSup = Math.round(heatExh * 0.9);
+    const akbSup = Math.round(volume * 6.0);
+    const akbExh = Math.round(volume * 8.0);
+    calculationVariants.push(
+      makeVariant(
+        'elec-passive',
+        'Без значимых теплоизбытков (герметичные щиты, Kвыт=1.5)',
+        `Lвыт = max(30, 1.5 × ${volume}) = ${passiveExh} м³/ч; Lпр = 0 м³/ч`,
+        0,
+        passiveExh,
+        'СП 60.13330.2020 / ПУЭ',
+        autoSelected && !isAcidBattery && !(heatGainKw > 0 && !hasLocalCooling)
+      ),
+      makeVariant(
+        'elec-heat',
+        `По теплоизбыткам ГРЩ (Q=${qRef} кВт, Δt=${deltaT}°C)`,
+        `Lвыт = max(1.5×${volume}, 3600×${qRef}/(1.206×${deltaT}) = ${heatRaw}) = ${heatExh} м³/ч; Lпр = 0.9×${heatExh} = ${heatSup} м³/ч`,
+        heatSup,
+        heatExh,
+        'СП 60.13330.2020 прил. И',
+        autoSelected && !isAcidBattery && heatGainKw > 0 && !hasLocalCooling
+      ),
+      makeVariant(
+        'elec-akb',
+        'Кислотные АКБ (взрывозащита, удаление H₂ K=6.0/8.0)',
+        `Lвыт = 8.0 × ${volume} = ${akbExh} м³/ч; Lпр = 6.0 × ${volume} = ${akbSup} м³/ч`,
+        akbSup,
+        akbExh,
+        'ПУЭ гл. 4.4 п. 4.4.40',
+        autoSelected && isAcidBattery
+      )
+    );
+  } else if (catId === 'technical') {
+    const isDes = lower.includes('дизель') || hasWord(lower, 'дэс') || lower.includes('топлив');
+    const isColdPump = lower.includes('пожаротуш') || lower.includes('водомер') || lower.includes('холодн');
+    const itpK3 = Math.round(volume * 3.0);
+    const qRef = heatGainKw > 0 ? heatGainKw : +(Math.max(2, area * 0.15)).toFixed(1);
+    const itpHeat = calcHeatAssimilationFlow(qRef, deltaT);
+    const coldFlow = Math.round(volume * 1.5);
+    const desSup = Math.round(volume * 5.0);
+    const desExh = Math.round(volume * 6.0);
+    calculationVariants.push(
+      makeVariant(
+        'tech-itp-k3',
+        'ИТП / КНС по минимальной кратности (K=3.0 ч⁻¹)',
+        `Lпр = Lвыт = 3.0 × ${volume} = ${itpK3} м³/ч`,
+        itpK3,
+        itpK3,
+        'СП 41-101-95 разд. 6',
+        autoSelected && !isDes && !isColdPump && !(heatGainKw > 0 && itpHeat > itpK3)
+      ),
+      makeVariant(
+        'tech-itp-heat',
+        `ИТП по теплоизбыткам оборудования (Q=${qRef} кВт, Δt=${deltaT}°C)`,
+        `Lпр = Lвыт = 3600 × ${qRef} / (1.005 × 1.2 × ${deltaT}) = ${itpHeat} м³/ч`,
+        itpHeat,
+        itpHeat,
+        'СП 41-101-95 / СП 60.13330.2020',
+        autoSelected && !isDes && !isColdPump && heatGainKw > 0 && itpHeat > itpK3
+      ),
+      makeVariant(
+        'tech-cold-pump',
+        'Холодная насосная / водомерный узел (K=1.5 ч⁻¹)',
+        `Lпр = Lвыт = 1.5 × ${volume} = ${coldFlow} м³/ч`,
+        coldFlow,
+        coldFlow,
+        'СП 60.13330.2020 / СП 10.13130',
+        autoSelected && !isDes && isColdPump
+      ),
+      makeVariant(
+        'tech-des',
+        'ДЭС / Топливная (технологический Kпр=5.0 / Kвыт=6.0)',
+        `Lпр = 5.0 × ${volume} = ${desSup} м³/ч; Lвыт = 6.0 × ${volume} = ${desExh} м³/ч`,
+        desSup,
+        desExh,
+        'СП 60.13330.2020 / НТП ДЭС',
+        autoSelected && isDes
+      )
+    );
+  } else if (catId === 'ventilation') {
+    const sSup = Math.round(volume * 1.5);
+    const sExh = Math.round(volume * 0.5);
+    const mFlow = Math.round(volume * 1.0);
+    calculationVariants.push(
+      makeVariant(
+        'vent-supply',
+        'Приточная венткамера (подпор от пыли K=1.5/0.5)',
+        `Lпр = 1.5 × ${volume} = ${sSup} м³/ч; Lвыт = 0.5 × ${volume} = ${sExh} м³/ч`,
+        sSup,
+        sExh,
+        'СП 60.13330.2020 п. 7.10',
+        autoSelected && ventChamberRole === 'supply'
+      ),
+      makeVariant(
+        'vent-exhaust',
+        'Вытяжная венткамера (разрежение K=0.5/1.5)',
+        `Lпр = 0.5 × ${volume} = ${sExh} м³/ч; Lвыт = 1.5 × ${volume} = ${sSup} м³/ч`,
+        sExh,
+        sSup,
+        'СП 60.13330.2020 п. 7.10',
+        autoSelected && ventChamberRole === 'exhaust'
+      ),
+      makeVariant(
+        'vent-mixed',
+        'Смешанная венткамера / ХЦ (баланс K=1.0/1.0)',
+        `Lпр = Lвыт = 1.0 × ${volume} = ${mFlow} м³/ч`,
+        mFlow,
+        mFlow,
+        'СП 60.13330.2020 п. 7.10',
+        autoSelected && ventChamberRole === 'mixed'
+      )
+    );
+  } else if (catId === 'smokeLock' && isFireLock) {
+    const fCurr = Math.max(0.8, doorArea);
+    const pdCurr = Math.round(3600 * fCurr * 1.3);
+    const pdStd = Math.round(3600 * 2.0 * 1.3);
+    const pdWide = Math.round(3600 * 2.8 * 1.3);
+    calculationVariants.push(
+      makeVariant(
+        'pd-current',
+        `Аварийный подпор ПД (принятая дверь Fдв=${fCurr} м², v=1.3 м/с)`,
+        `L_ПД = 3600 × ${fCurr} × 1.3 = ${pdCurr} м³/ч; Lвыт = 0 (ΔP ≥ 20 Па)`,
+        pdCurr,
+        0,
+        'СП 7.13130.2013 п. 7.14',
+        autoSelected
+      ),
+      makeVariant(
+        'pd-double',
+        'Сравнение: двупольная дверь Fдв=2.8 м² (стандартная 2.0 м² = 9360 м³/ч)',
+        `L_ПД(2.8) = 3600 × 2.8 × 1.3 = ${pdWide} м³/ч; L_ПД(2.0) = 3600 × 2.0 × 1.3 = ${pdStd} м³/ч`,
+        pdWide,
+        0,
+        'СП 7.13130.2013 п. 7.14',
+        false
+      ),
+      makeVariant(
+        'pd-steady',
+        'Штатный общеобменный режим П1/В1 (без пожара)',
+        'Lпр(П1) = 0 м³/ч; Lвыт(В1) = 0 м³/ч (ПД в общеобмен не включается)',
+        0,
+        0,
+        'СП 7.13130.2013',
+        false
+      )
+    );
+  } else if (catId === 'kitchen') {
+    const hotSup = Math.round(volume * 3.0);
+    const hotExh = Math.round(volume * 4.0);
+    const bufSup = Math.round(volume * 2.0);
+    const bufExh = Math.round(volume * 3.0);
+    calculationVariants.push(
+      makeVariant(
+        'kitchen-hot',
+        'Кухня / горячий цех с плитами (разрежение K=3.0/4.0)',
+        `Lпр = 3.0 × ${volume} = ${hotSup} м³/ч; Lвыт = 4.0 × ${volume} = ${hotExh} м³/ч`,
+        hotSup,
+        hotExh,
+        'СП 60.13330.2020 / СП 118.13330.2022',
+        autoSelected && hasCookingEquipment
+      ),
+      makeVariant(
+        'kitchen-buffet',
+        'Буфет / комната приема пищи без плит (K=2.0/3.0)',
+        `Lпр = 2.0 × ${volume} = ${bufSup} м³/ч; Lвыт = 3.0 × ${volume} = ${bufExh} м³/ч`,
+        bufSup,
+        bufExh,
+        'СП 118.13330.2022 разд. 7',
+        autoSelected && !hasCookingEquipment
+      )
+    );
+  } else if (catId === 'office') {
+    const f60 = peopleCount * 60;
+    const f40 = peopleCount * 40;
+    const f30 = peopleCount * 30;
+    const fMinK = Math.round(volume * 1.0);
+    const activeByPeople = occupancyMode === 'natural' ? f40 : (occupancyMode === 'temporary' ? f30 : f60);
+    const minKWon = enforceMinExchange && fMinK > activeByPeople;
+    calculationVariants.push(
+      makeVariant(
+        'office-60',
+        `По людям без окон — пост. места (${peopleCount} чел × 60 м³/ч)`,
+        `Lпр = Lвыт = ${peopleCount} × 60 = ${f60} м³/ч`,
+        f60,
+        f60,
+        'СП 60.13330.2020 прил. Ж / СанПиН 1.2.3685-21',
+        autoSelected && occupancyMode === 'permanent' && !minKWon
+      ),
+      makeVariant(
+        'office-40',
+        `По людям с открываемыми окнами (${peopleCount} чел × 40 м³/ч)`,
+        `Lпр = Lвыт = ${peopleCount} × 40 = ${f40} м³/ч`,
+        f40,
+        f40,
+        'СП 60.13330.2020 прил. Ж табл. Ж.1',
+        autoSelected && occupancyMode === 'natural' && !minKWon
+      ),
+      makeVariant(
+        'office-30',
+        `Непостоянное пребывание / переговорная (${peopleCount} чел × 30 м³/ч)`,
+        `Lпр = Lвыт = ${peopleCount} × 30 = ${f30} м³/ч`,
+        f30,
+        f30,
+        'СП 60.13330.2020 прил. Ж табл. Ж.1',
+        autoSelected && occupancyMode === 'temporary' && !minKWon
+      ),
+      makeVariant(
+        'office-mink',
+        'По минимальной кратности объема (контроль K=1.0 ч⁻¹)',
+        `Lпр = Lвыт = 1.0 × ${volume} = ${fMinK} м³/ч`,
+        fMinK,
+        fMinK,
+        'СП 60.13330.2020',
+        autoSelected && minKWon,
+        minKWon ? 'Превышает норму по людям — принято по объему' : 'Ниже санитарной нормы по людям'
+      )
+    );
+  } else if (catId === 'common') {
+    const corrFlow = Math.round(volume * 0.5);
+    const lobSup = Math.round(volume * 1.5);
+    const lobExh = Math.round(volume * 0.5);
+    calculationVariants.push(
+      makeVariant(
+        'common-corridor',
+        'Коридор / МОП (базовый K=0.5 + компенсация перетока)',
+        `Lпр = 0.5 × ${volume}${compAdd > 0 ? ` + ${compAdd}` : ''} = ${corrFlow + compAdd} м³/ч; Lвыт = 0.5 × ${volume} = ${corrFlow} м³/ч`,
+        corrFlow + compAdd,
+        corrFlow,
+        'СП 60.13330.2020 п. 7.1',
+        autoSelected && !lower.includes('лестнич') && !lower.includes('тамбур') && !lower.includes('вестибюл')
+      ),
+      makeVariant(
+        'common-lobby',
+        'Вестибюль / Ресепшн (подпор от холода K=1.5/0.5)',
+        `Lпр = 1.5 × ${volume} = ${lobSup} м³/ч; Lвыт = 0.5 × ${volume} = ${lobExh} м³/ч`,
+        lobSup,
+        lobExh,
+        'СП 60.13330.2020',
+        autoSelected && lower.includes('вестибюл')
+      ),
+      makeVariant(
+        'common-vtz',
+        'Входной тамбур с ВТЗ / Лестничная клетка (общеобмен 0)',
+        'Lпр = 0 м³/ч; Lвыт = 0 м³/ч (тепловая завеса ВТЗ / при пожаре ДУ/ПД)',
+        0,
+        0,
+        'СП 60.13330.2020 п. 7.7 / СП 7.13130.2013',
+        autoSelected && (lower.includes('лестнич') || lower.includes('тамбур'))
+      )
+    );
+  } else {
+    const stSup = Math.round(volume * 1.0);
+    const stExh = Math.round(volume * 1.5);
+    const archFlow = Math.round(volume * 0.5);
+    const defFlow = Math.round(volume * 1.0);
+    const isArch = lower.includes('архив');
+    const isStore = lower.includes('кладов') || lower.includes('склад') || lower.includes('хранен') || lower.includes('инвентар');
+    calculationVariants.push(
+      makeVariant(
+        'storage-warehouse',
+        'Кладовая / Склад (легкое разрежение K=1.0/1.5)',
+        `Lпр = 1.0 × ${volume} = ${stSup} м³/ч; Lвыт = 1.5 × ${volume} = ${stExh} м³/ч`,
+        stSup,
+        stExh,
+        'СП 60.13330.2020 / СП 54.13330.2022',
+        autoSelected && !isArch && isStore
+      ),
+      makeVariant(
+        'storage-archive',
+        'Архивохранилище (сбалансированный обмен K=0.5/0.5)',
+        `Lпр = Lвыт = 0.5 × ${volume} = ${archFlow} м³/ч`,
+        archFlow,
+        archFlow,
+        'СП 60.13330.2020 / Приказ Росархива',
+        autoSelected && isArch
+      ),
+      makeVariant(
+        'storage-default',
+        'Базовая санитарная кратность по умолчанию (K=1.0/1.0)',
+        `Lпр = Lвыт = 1.0 × ${volume} = ${defFlow} м³/ч`,
+        defFlow,
+        defFlow,
+        'СП 60.13330.2020',
+        autoSelected && !isArch && !isStore
+      )
+    );
+  }
+
+  // Если локальная LLM вернула собственные дополнительные формулы — добавляем их в список сравнения
+  if (Array.isArray(rawRoom.llmCalculationVariants) && rawRoom.llmCalculationVariants.length > 0) {
+    rawRoom.llmCalculationVariants.forEach((v, idx) => {
+      if (v && v.formula) {
+        calculationVariants.push(
+          makeVariant(
+            `llm-alt-${idx}`,
+            `LLM: ${v.label || `Вариант ${idx + 1}`}`,
+            String(v.formula),
+            Number(v.supply) || 0,
+            Number(v.exhaust) || 0,
+            v.normRef || rawRoom.llmNormCode || 'Ollama LLM',
+            false,
+            'Предложено локальной языковой моделью'
+          )
+        );
+      }
+    });
+  }
+
+  const normSources = resolveNormativeSources(normCode, catId);
+
   return {
     ...rawRoom,
     categoryId: catId,
@@ -622,6 +1166,8 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     normRangeText,
     calculationMethod,
     calculationFormula,
+    calculationVariants,
+    normSources,
     conditionsSummary,
     requiredSupplyAir: inflowRate,
     requiredExhaustAir: exhaustRate,

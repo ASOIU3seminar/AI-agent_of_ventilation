@@ -1,4 +1,14 @@
 import React, { useState } from 'react';
+import {
+  Scale,
+  Sparkles,
+  Check,
+  Flag,
+  BookOpen,
+  ExternalLink,
+  ChevronDown,
+  ChevronUp
+} from 'lucide-react';
 import { getRoomCategory } from '../constants/categories.js';
 
 export function ExplicationPage({
@@ -9,158 +19,306 @@ export function ExplicationPage({
   totalSupply,
   totalExhaust,
   onSelectRoom,
-  onAiValidate,
+  onVerifyRoom,
+  onOpenNormative,
   onBalanceAir,
   onAutoCompensateMop
 }) {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [expandedRoomIds, setExpandedRoomIds] = useState({});
 
-  const filteredRooms = rooms.filter(r =>
-    r.number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.rawName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.normalizedType.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const toggleVariants = (roomId) => {
+    setExpandedRoomIds(prev => ({ ...prev, [roomId]: !prev[roomId] }));
+  };
 
   return (
     <div className="p-6">
-      <div className="p-6 rounded-2xl bg-[#0b192c] border border-[#1e3a5f]">
-        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
-          <input
-            type="text"
-            placeholder="Поиск по номеру или названию помещения..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-80 bg-[#040d1a] border border-[#1e3a5f] rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-emerald-400"
-          />
+      <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Ведомость экспликации и проверка расчетов ИИ (ХОВС)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Высота этажа Δh = <span className="font-mono tabular-nums text-slate-700">{currentNetHeight} м</span> · В каждой строке показаны вариант расчета, подставленные числа для притока и вытяжки и ссылки на СП
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            {onAutoCompensateMop && (
-              <button
-                onClick={onAutoCompensateMop}
-                className="px-4 py-2 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/40 text-xs font-bold hover:bg-sky-500/30 transition-all"
-              >
-                Сбалансировать переток через МОП
-              </button>
-            )}
             <button
-              onClick={onBalanceAir}
-              className="px-4 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold hover:bg-emerald-500/30 transition-all"
+              type="button"
+              onClick={onAutoCompensateMop}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-orange-50/60 text-slate-800 border border-orange-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
             >
-              Проверить воздушный баланс этажа
+              <Sparkles className="w-3.5 h-3.5 text-orange-600" /> Компенсировать переток (МОП)
+            </button>
+            <button
+              type="button"
+              onClick={onBalanceAir}
+              className="px-3 py-1.5 rounded-lg bg-[#0369A1] hover:bg-[#075985] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            >
+              <Scale className="w-3.5 h-3.5" /> Сводка баланса этажа
             </button>
           </div>
         </div>
 
-        <div className="max-h-[560px] overflow-x-auto overflow-y-auto">
-          <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="sticky top-0 bg-[#0b192c] z-10 shadow-sm">
-              <tr className="text-slate-400 text-xs uppercase border-b border-[#1e3a5f]">
-                <th className="py-2.5 px-2.5">№</th>
-                <th className="py-2.5 px-2.5">Наименование</th>
-                <th className="py-2.5 px-2.5">Категория СП</th>
-                <th className="py-2.5 px-2.5">S (м²)</th>
-                <th className="py-2.5 px-2.5">H (м)</th>
-                <th className="py-2.5 px-2.5">V (м³)</th>
-                <th className="py-2.5 px-2.5">Условия расчета</th>
-                <th className="py-2.5 px-2.5">Норматив (СП / ГОСТ)</th>
-                <th className="py-2.5 px-2.5">Kпр (1/ч)</th>
-                <th className="py-2.5 px-2.5">Kвыт (1/ч)</th>
-                <th className="py-2.5 px-2.5">Приток Lпр</th>
-                <th className="py-2.5 px-2.5">Вытяжка Lвыт</th>
-                <th className="py-2.5 px-2.5">ΔL</th>
-                <th className="py-2.5 px-2.5">Аудит</th>
-                <th className="py-2.5 px-2.5">Действие</th>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="bg-[#F8FAFC] text-slate-500 text-[11px] font-semibold uppercase tracking-wider border-b border-slate-200">
+                <th className="py-3 px-4">№</th>
+                <th className="py-3 px-3">Помещение и категория ИИ</th>
+                <th className="py-3 px-3 text-right">S, м²</th>
+                <th className="py-3 px-3 text-right">V, м³</th>
+                <th className="py-3 px-3">Вариант расчета, вычисление П/В и источник</th>
+                <th className="py-3 px-3 text-right text-sky-700">Приток Lпр</th>
+                <th className="py-3 px-3 text-right text-orange-700">Вытяжка Lвыт</th>
+                <th className="py-3 px-3 text-right">Kпр / Kвыт</th>
+                <th className="py-3 px-3">Система</th>
+                <th className="py-3 px-4 text-right">Проверка ИИ</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1e3a5f]/60">
-              {filteredRooms.map((r) => {
-                const cat = getRoomCategory(r);
-                const auditBadge = r.auditStatus === 'critical'
-                  ? 'bg-red-500/20 text-red-300 border-red-500/40'
-                  : r.auditStatus === 'warning'
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
-                const auditLabel = r.auditStatus === 'critical'
-                  ? 'Критично'
-                  : r.auditStatus === 'warning'
-                  ? 'Замечание'
-                  : 'Норма';
+            <tbody className="divide-y divide-slate-200">
+              {rooms.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="py-12 text-center text-slate-500 text-xs">
+                    Нет загруженных помещений. Загрузите PDF-план или демонстрационный план этажа.
+                  </td>
+                </tr>
+              ) : (
+                rooms.map((r) => {
+                  const cat = getRoomCategory(r);
+                  const vStatus = r.verificationStatus || 'pending';
+                  const variants = r.calculationVariants || [];
+                  const isExpanded = Boolean(expandedRoomIds[r.roomId]);
 
-                return (
-                  <tr key={r.roomId} className="hover:bg-slate-800/50">
-                    <td
-                      onClick={() => onSelectRoom(r.roomId)}
-                      className="py-2 px-2.5 font-extrabold text-emerald-400 cursor-pointer hover:underline"
-                    >
-                      {r.number}
-                    </td>
-                    <td className="py-2 px-2.5 font-medium text-white max-w-xs truncate" title={r.rawName}>
-                      {r.rawName}
-                    </td>
-                    <td className="py-2 px-2.5">
-                      <span
-                        className="px-2 py-0.5 rounded text-[10px] font-bold"
-                        style={{ backgroundColor: cat.fill, color: cat.color, border: `1px solid ${cat.border}` }}
+                  return (
+                    <React.Fragment key={r.roomId}>
+                      <tr
+                        className={`hover:bg-slate-50/80 transition-colors align-top ${
+                          vStatus === 'flagged' ? 'bg-orange-50/30' : ''
+                        }`}
                       >
-                        {r.normalizedType}
-                      </span>
-                    </td>
-                    <td className="py-2 px-2.5 font-bold text-white">{r.area}</td>
-                    <td className="py-2 px-2.5 text-slate-300 font-mono">{r.height}</td>
-                    <td className="py-2 px-2.5 font-semibold text-sky-300 font-mono">{r.volume}</td>
-                    <td className="py-2 px-2.5 text-xs text-teal-300 max-w-xs truncate" title={r.conditionsSummary}>
-                      {r.conditionsSummary}
-                    </td>
-                    <td className="py-2 px-2.5 text-xs text-slate-300 font-mono" title={r.calculationFormula}>
-                      {r.normCode || 'СП 60.13330.2020'}
-                    </td>
-                    <td className="py-2 px-2.5 font-mono font-bold text-sky-300">
-                      {r.supplyExchangeRate}
-                    </td>
-                    <td className="py-2 px-2.5 font-mono font-bold text-emerald-300">
-                      {r.exhaustExchangeRate}
-                    </td>
-                    <td className="py-2 px-2.5 font-bold text-blue-400 font-mono">{r.requiredSupplyAir}</td>
-                    <td className="py-2 px-2.5 font-bold text-emerald-400 font-mono">{r.requiredExhaustAir}</td>
-                    <td className="py-2 px-2.5 font-mono text-xs">
-                      {r.balance > 0 ? (
-                        <span className="text-blue-400">+{r.balance}</span>
-                      ) : r.balance < 0 ? (
-                        <span className="text-amber-400">{r.balance}</span>
-                      ) : (
-                        <span className="text-slate-400">0</span>
+                        <td className="py-3 px-4 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                          {r.number}
+                        </td>
+                        <td className="py-3 px-3 max-w-[210px]">
+                          <button
+                            type="button"
+                            onClick={() => onSelectRoom(r.roomId)}
+                            className="font-semibold text-slate-900 hover:text-sky-700 text-left leading-snug block"
+                          >
+                            {r.rawName}
+                          </button>
+                          <div className="mt-0.5 text-[11px] text-slate-500 flex items-center gap-1.5">
+                            <span
+                              className="w-2 h-2 rounded-sm shrink-0"
+                              style={{ backgroundColor: cat.color }}
+                            />
+                            <span>{r.normalizedType}</span>
+                          </div>
+                          {r.reviewerNote && (
+                            <div className="mt-1 text-[11px] text-orange-800 bg-orange-50 border border-orange-200 rounded px-1.5 py-0.5 inline-block">
+                              {r.reviewerNote}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {r.area}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                          {r.volume}
+                        </td>
+                        <td className="py-3 px-3 min-w-[300px] max-w-[400px]">
+                          {/* Норматив + официальная ссылка */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenNormative && onOpenNormative(r.normCode)}
+                              className="text-[11px] font-semibold text-sky-700 hover:underline flex items-center gap-1"
+                            >
+                              <BookOpen className="w-3 h-3 shrink-0" />
+                              <span>{r.normCode}</span>
+                            </button>
+                            {r.normSources?.[0]?.url && (
+                              <a
+                                href={r.normSources[0].url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={r.normSources[0].label}
+                                className="inline-flex items-center gap-0.5 text-[10px] font-mono text-sky-600 hover:text-sky-800 hover:underline"
+                              >
+                                {r.normSources[0].publisher}
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                            )}
+                          </div>
+
+                          {/* Выбранный вариант расчета */}
+                          <div className="text-[11px] font-semibold text-slate-800 mt-1 leading-snug">
+                            Вариант: {r.calculationMethod}
+                          </div>
+
+                          {/* Само вычисление притока и вытяжки с подставленными числами */}
+                          <div className="mt-1 px-2 py-1 rounded bg-[#F8FAFC] border border-slate-200 font-mono text-[11px] text-slate-900 break-words leading-snug">
+                            {r.calculationFormula}
+                          </div>
+
+                          {/* Кнопка раскрытия всех альтернативных вариантов с формулами прямо в таблице */}
+                          {variants.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleVariants(r.roomId)}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-orange-700 hover:text-orange-800 hover:underline"
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <ChevronUp className="w-3 h-3" />
+                                    Скрыть все варианты ({variants.length})
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="w-3 h-3" />
+                                    Все варианты с вычислениями ({variants.length})
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSelectRoom(r.roomId)}
+                                className="text-[10px] font-medium text-sky-700 hover:underline"
+                              >
+                                Открыть на плане →
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-sky-700 whitespace-nowrap">
+                          {r.requiredSupplyAir}
+                          {r.isSmokeProtection && (
+                            <span className="block text-[10px] font-sans font-medium text-orange-700">
+                              аварийный ПД
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-orange-700 whitespace-nowrap">
+                          {r.requiredExhaustAir}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                          <span className="text-sky-700">{r.supplyExchangeRate}</span>
+                          {' / '}
+                          <span className="text-orange-700">{r.exhaustExchangeRate}</span>
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                          {r.systemTag}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onVerifyRoom(r.roomId, vStatus === 'verified' ? 'pending' : 'verified')}
+                              title="Подтвердить расчет ИИ"
+                              className={`px-2 py-1 rounded-md text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                                vStatus === 'verified'
+                                  ? 'bg-[#15803D] text-white border-[#15803D]'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-500 hover:text-emerald-800'
+                              }`}
+                            >
+                              <Check className="w-3 h-3" />
+                              {vStatus === 'verified' ? 'Принято' : 'Ок'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onVerifyRoom(r.roomId, vStatus === 'flagged' ? 'pending' : 'flagged')}
+                              title="Отметить расхождение"
+                              className={`p-1 rounded-md border transition-colors ${
+                                vStatus === 'flagged'
+                                  ? 'bg-orange-600 text-white border-orange-600'
+                                  : 'bg-white text-slate-400 border-slate-200 hover:border-orange-400 hover:text-orange-700'
+                              }`}
+                            >
+                              <Flag className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {/* Раскрываемая строка со всеми вариантами вычислений притока и вытяжки */}
+                      {isExpanded && variants.length > 0 && (
+                        <tr className="bg-[#F8FAFC]">
+                          <td colSpan={10} className="px-6 py-3">
+                            <div className="text-[11px] font-bold text-slate-800 mb-2">
+                              Все варианты вычисления притока и вытяжки для пом. № {r.number} ({r.rawName})
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                              {variants.map((v, idx) => (
+                                <div
+                                  key={v.id || idx}
+                                  className={`p-2.5 rounded-lg border text-[11px] space-y-1 ${
+                                    v.selected
+                                      ? 'bg-sky-50/60 border-sky-300'
+                                      : 'bg-white border-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span className="font-semibold text-slate-900">
+                                      {idx + 1}. {v.label}
+                                    </span>
+                                    {v.selected ? (
+                                      <span className="px-1.5 py-0.5 rounded bg-sky-700 text-white text-[10px] font-semibold shrink-0">
+                                        Принято ИИ
+                                      </span>
+                                    ) : (
+                                      <span className="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 text-[10px] font-semibold shrink-0">
+                                        Альтернатива
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="px-2 py-1 rounded bg-white border border-slate-200 font-mono text-[11px] text-slate-900 break-words">
+                                    {v.formula}
+                                  </div>
+                                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                                    <span>
+                                      <span className="text-sky-700 font-semibold">Приток: {v.supply} м³/ч</span> (K={v.supplyK})
+                                      {' · '}
+                                      <span className="text-orange-700 font-semibold">Вытяжка: {v.exhaust} м³/ч</span> (K={v.exhaustK})
+                                    </span>
+                                    <span className="text-slate-500">{v.normRef}</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td className="py-2 px-2.5">
-                      <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${auditBadge}`}>
-                        {auditLabel}
-                      </span>
-                    </td>
-                    <td className="py-2 px-2.5">
-                      <button
-                        onClick={() => onAiValidate(r.roomId)}
-                        className="px-2 py-0.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 text-xs font-semibold transition-all"
-                      >
-                        Валидация
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+                    </React.Fragment>
+                  );
+                })
+              )}
             </tbody>
-            <tfoot className="bg-[#040d1a] border-t-2 border-emerald-500/40 font-extrabold text-xs sticky bottom-0">
-              <tr>
-                <td colSpan={3} className="py-2.5 px-2.5 text-white">ИТОГО (Общеобмен без ПД):</td>
-                <td className="py-2.5 px-2.5 text-emerald-400">{totalArea} м²</td>
-                <td className="py-2.5 px-2.5 text-slate-300">{currentNetHeight} м</td>
-                <td className="py-2.5 px-2.5 text-sky-400">{totalVol} м³</td>
-                <td colSpan={4} className="py-2.5 px-2.5 text-slate-400">По нормам СП 60.13330 / СП 118.13330 / ГОСТ 21.602</td>
-                <td className="py-2.5 px-2.5 text-blue-400">{totalSupply} м³/ч</td>
-                <td className="py-2.5 px-2.5 text-emerald-400">{totalExhaust} м³/ч</td>
-                <td colSpan={3} className="py-2.5 px-2.5 text-teal-300">
-                  ΔL = {totalSupply - totalExhaust} м³/ч
-                </td>
-              </tr>
-            </tfoot>
+            {rooms.length > 0 && (
+              <tfoot>
+                <tr className="bg-[#F8FAFC] border-t border-slate-300 font-bold text-xs text-slate-900">
+                  <td colSpan={2} className="py-3 px-4 text-right">
+                    ИТОГО ОБЩЕОБМЕН ПО ЭТАЖУ (без аварийного ПД):
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums">{totalArea}</td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums">{totalVol}</td>
+                  <td className="py-3 px-3 text-[11px] font-normal text-slate-500">
+                    ΔL = {totalSupply - totalExhaust > 0 ? `+${totalSupply - totalExhaust}` : totalSupply - totalExhaust} м³/ч
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-sky-700">
+                    {totalSupply.toLocaleString('ru-RU')}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-orange-700">
+                    {totalExhaust.toLocaleString('ru-RU')}
+                  </td>
+                  <td colSpan={3} className="py-3 px-4 text-right text-[11px] font-normal text-slate-500">
+                    м³/ч
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>

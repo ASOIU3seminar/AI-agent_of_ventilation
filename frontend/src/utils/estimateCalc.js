@@ -1,6 +1,17 @@
 // Расчет спецификации и сметы ОВиК по скоростям потока (v1 = 4.5 м/с, v2 = 2.5 м/с)
 // С обязательным отделением противодымных систем ПД от общеобменных П1
 export function buildHvacEstimate(rooms) {
+  if (!rooms || rooms.length === 0) {
+    return {
+      systems: [],
+      items: [],
+      equipCost: 0,
+      matCost: 0,
+      installCost: 0,
+      pnrCost: 0,
+      grandTotal: 0
+    };
+  }
   const steadyRooms = rooms.filter(r => !r.isSmokeProtection);
   const smokeRooms = rooms.filter(r => r.isSmokeProtection);
 

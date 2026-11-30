@@ -8,6 +8,21 @@
     "dev": "npm run dev --workspace=hvac-frontend",
     "build": "npm run build --workspace=hvac-frontend",
     "preview": "npm run preview --workspace=hvac-frontend",
-    "lint": "npm run lint --workspace=hvac-frontend"
+    "lint": "npm run lint --workspace=hvac-frontend",
+    "test": "node --test frontend/src/utils/*.test.js",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop:start": "npm run build && npm --prefix desktop start",
+    "desktop:build:win": "npm run build && npm --prefix desktop run dist:win",
+    "desktop:build:win-x64": "npm run build && npm --prefix desktop run dist:win-x64",
+    "desktop:build:win-arm64": "npm run build && npm --prefix desktop run dist:win-arm64",
+    "desktop:build:mac": "npm run build && npm --prefix desktop run dist:mac",
+    "desktop:build:mac-arm64": "npm run build && npm --prefix desktop run dist:mac-arm64",
+    "desktop:build:mac-x64": "npm run build && npm --prefix desktop run dist:mac-x64",
+    "desktop:build:linux": "npm run build && npm --prefix desktop run dist:linux",
+    "desktop:build:linux-arm64": "npm run build && npm --prefix desktop run dist:linux-arm64",
+    "desktop:build:linux-x64": "npm run build && npm --prefix desktop run dist:linux-x64"
+  },
+  "devDependencies": {
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

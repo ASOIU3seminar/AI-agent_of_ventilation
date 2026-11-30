@@ -1,5 +1,6 @@
 // Клиент локальной нейросети (Ollama) для семантического и пространственного анализа плана этажа
-// Находит количество сантехнических приборов, рабочих мест, машиномест, наличие окон и режим воздухообмена по СП 60.13330
+// Находит количество сантехнических приборов (унитазы, писсуары, душевые, раковины), рабочих мест, машиномест, наличие окон и режим воздухообмена по СП 60.13330
+import { extractFixtureMarksFromNotes } from './pdfParser.js';
 
 const CONFIG_STORAGE_KEY = 'hvac_local_llm_config_v1';
 
@@ -133,7 +134,7 @@ function buildLlmPrompt(batch, floorInfo) {
     'Ты главный инженер-проектировщик ОВиК (СП 60.13330.2020, СП 118.13330.2022, СП 113.13330.2016, СП 7.13130.2013, СанПиН 1.2.3685-21).',
     `Этаж: ${floorInfo?.name || 'План этажа'}, высота H=${floorInfo?.height || 3.3} м.`,
     'Проанализируй каждое помещение с учетом данных векторных CAD-слоев PDF (planEvidence):',
-    '- sanitaryClusters: количество отдельных санприборов (унитазы/раковины/души) на слое "Сантехнические приборы" внутри помещения.',
+    '- sanitaryClusters и fixtureBreakdown: распознанные на чертеже унитазы (toilets), писсуары (urinals), душевые (showers) и раковины (sinks) по CAD-подслоям, текстовым маркам и геометрии контуров (width/height/aspectRatio). Обязательно опирайся на fixtureBreakdown, если он заполнен.',
     '- furnitureClusters: количество групп мебели (рабочие столы/кресла) на слое "Мебель".',
     '- parkingClusters: объекты слоя "Парковка" внутри зоны.',
     '- windowCount / doorCount / equipmentClusters / nearbyNotes: окна, двери, электрооборудование и текстовые надписи рядом на чертеже.',
@@ -159,8 +160,20 @@ function buildLlmPrompt(batch, floorInfo) {
     '  "exhaustK": рекомендуемая_кратность_вытяжки_1_ч_number,',
     '  "useLlmRates": boolean (true только для нестандартных помещений вне типовых таблиц),',
     '  "systemTag": "код системы (П1/В1, В-СУ, П-Паркинг/В-Паркинг, ПД-Подпор, В-Мусор, В1-Тех)",',
-    '  "reasoning": "краткое инженерное обоснование на русском: что найдено на плане и почему выбраны эти приборы/кратность"',
+    '  "reasoning": "краткое инженерное обоснование на русском: что найдено на плане и почему выбраны эти приборы/кратность",',
+    '  "calculationVariants": [',
+    '    {',
+    '      "label": "Название варианта расчета (например: По людям без окон 60 м³/ч или По кратности K=1.0)",',
+    '      "formula": "ОБЯЗАТЕЛЬНО формула с подставленными числами и итогом (например: Lпр = Lвыт = 10 чел × 60 = 600 м³/ч)",',
+    '      "supply": число_притока_м3ч,',
+    '      "exhaust": число_вытяжки_м3ч,',
+    '      "normRef": "точный пункт СП/ГОСТ/СанПиН",',
+    '      "selected": boolean',
+    '    }',
+    '  ],',
+    '  "normSources": ["список шифров и пунктов использованных ГОСТ/СП/СанПиН"]',
     '}',
+    'ОБЯЗАТЕЛЬНО заполни calculationVariants минимум 2–3 альтернативными методиками расчета для КАЖДОГО помещения с точными числами в формулах, чтобы проверяющий инженер мог сравнить все варианты.',
     '',
     'Входные помещения и геометрия CAD-слоев:',
     JSON.stringify(payload)
@@ -266,6 +279,7 @@ export async function analyzeRoomsWithLocalLlm({ rooms, floorInfo, config, onPro
       llmSystemTag: ai.systemTag || undefined,
       llmSupplyK: typeof ai.supplyK === 'number' && ai.supplyK >= 0 ? ai.supplyK : undefined,
       llmExhaustK: typeof ai.exhaustK === 'number' && ai.exhaustK >= 0 ? ai.exhaustK : undefined,
+      llmCalculationVariants: Array.isArray(ai.calculationVariants) ? ai.calculationVariants : undefined,
       useLlmRates: Boolean(ai.useLlmRates),
       detectionSource: `${(r.detectionSource || 'План PDF').replace(/\s*\+\s*LLM.*$/i, '')} + LLM (${activeModel})`
     };
@@ -325,35 +339,61 @@ export function applyPlanEvidenceFallback(rooms) {
     const next = { ...r };
     const inferredParts = [];
 
-    // 1. Санприборы из векторного слоя "Сантехнические приборы"
-    if (/санузел|уборн|туалет|с\/у|душ/i.test(lower) && ev.sanitaryClusters > 0) {
-      if (lower.includes('душ')) {
-        next.showers = ev.sanitaryClusters;
-        next.toilets = 0;
-        next.urinals = 0;
-        next.sinks = 0;
-        inferredParts.push(`слой сантехники: ${ev.sanitaryClusters} душ. зон`);
-      } else {
-        // В типовом санузле кластеры сантехники включают унитазы и умывальники;
-        // при >= 2 кластеров отделяем 1 умывальник на входную группу или 2 на крупный с/у
-        const totalSan = ev.sanitaryClusters;
-        if (lower.includes('мгн') || totalSan <= 2) {
-          next.toilets = 1;
-          next.sinks = totalSan >= 2 ? 1 : 0;
-        } else if (lower.includes('мужск')) {
-          const sinksEst = totalSan >= 4 ? 2 : 1;
-          const rest = Math.max(1, totalSan - sinksEst);
-          next.toilets = Math.max(1, Math.ceil(rest * 0.5));
-          next.urinals = Math.max(0, rest - next.toilets);
-          next.sinks = sinksEst;
+    // 1. Санприборы: приоритет — распознанный fixtureBreakdown (CAD-подслои / марки плана / геометрия контуров)
+    if (/санузел|уборн|туалет|с\/у|душ/i.test(lower)) {
+      const fb = ev.fixtureBreakdown;
+      const marksOnly = !fb ? extractFixtureMarksFromNotes(ev.nearbyNotes || []) : null;
+
+      if (fb && (fb.toilets + fb.urinals + fb.showers + fb.sinks) > 0) {
+        next.toilets = fb.toilets || 0;
+        next.urinals = fb.urinals || 0;
+        next.showers = fb.showers || 0;
+        next.sinks = fb.sinks || 0;
+        const parts = [];
+        if (next.toilets) parts.push(`${next.toilets} унит.`);
+        if (next.urinals) parts.push(`${next.urinals} писс.`);
+        if (next.showers) parts.push(`${next.showers} душ.`);
+        if (next.sinks) parts.push(`${next.sinks} раков.`);
+        inferredParts.push(`${fb.methodLabel || 'CAD-анализ сантехники'}: ${parts.join(', ')}`);
+      } else if (marksOnly && marksOnly.hasAny) {
+        next.toilets = marksOnly.toilets;
+        next.urinals = marksOnly.urinals;
+        next.showers = marksOnly.showers;
+        next.sinks = marksOnly.sinks;
+        const parts = [];
+        if (next.toilets) parts.push(`${next.toilets} унит.`);
+        if (next.urinals) parts.push(`${next.urinals} писс.`);
+        if (next.showers) parts.push(`${next.showers} душ.`);
+        if (next.sinks) parts.push(`${next.sinks} раков.`);
+        inferredParts.push(`марки на плане: ${parts.join(', ')}`);
+      } else if (ev.sanitaryClusters > 0) {
+        if (lower.includes('душ')) {
+          next.showers = ev.sanitaryClusters;
+          next.toilets = 0;
+          next.urinals = 0;
+          next.sinks = 0;
+          inferredParts.push(`слой сантехники: ${ev.sanitaryClusters} душ. зон`);
         } else {
-          const sinksEst = totalSan >= 5 ? 2 : 1;
-          next.toilets = Math.max(1, totalSan - sinksEst);
-          next.sinks = sinksEst;
+          // Резервное распределение, если геометрия контуров отсутствует
+          const totalSan = ev.sanitaryClusters;
+          if (lower.includes('мгн') || totalSan <= 2) {
+            next.toilets = 1;
+            next.sinks = totalSan >= 2 ? 1 : 0;
+          } else if (lower.includes('мужск')) {
+            const sinksEst = totalSan >= 4 ? 2 : 1;
+            const rest = Math.max(1, totalSan - sinksEst);
+            next.toilets = Math.max(1, Math.ceil(rest * 0.5));
+            next.urinals = Math.max(0, rest - next.toilets);
+            next.sinks = sinksEst;
+          } else {
+            const sinksEst = totalSan >= 5 ? 2 : 1;
+            next.toilets = Math.max(1, totalSan - sinksEst);
+            next.sinks = sinksEst;
+          }
+          inferredParts.push(
+            `слой «Сантехнические приборы»: ${totalSan} кл. (${next.toilets} унит.${next.urinals ? `, ${next.urinals} писс.` : ''}${next.sinks ? `, ${next.sinks} умыв.` : ''})`
+          );
         }
-        inferredParts.push(
-          `слой «Сантехнические приборы»: ${totalSan} кл. (${next.toilets} унит.${next.urinals ? `, ${next.urinals} писс.` : ''}${next.sinks ? `, ${next.sinks} умыв.` : ''})`
-        );
       }
     }
 
