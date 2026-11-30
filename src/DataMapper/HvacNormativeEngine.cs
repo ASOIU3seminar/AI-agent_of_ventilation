@@ -25,22 +25,50 @@ namespace HvacAutoCalculator.DataMapper
             string lower = (room.RawName ?? string.Empty).ToLowerInvariant();
             double vol = room.Volume;
 
+            static bool HasWord(string text, string word) =>
+                System.Text.RegularExpressions.Regex.IsMatch(text, $@"(^|[^а-яёa-z0-9]){word}([^а-яёa-z0-9]|$)");
+
+            // 0. Предварительный анализ локальной LLM по OCG-слоям чертежа (при доступности Ollama)
+            await TryEnrichWithPlanLlmAsync(room);
+
             // 1. Подземная автостоянка / хранение автомобилей (СП 113.13330 / СП 60.13330)
             if (lower.Contains("автомобил") || lower.Contains("автостоянк") || lower.Contains("машино") || lower.Contains("паркинг"))
             {
+                int spaces = room.PlanParkingClusters > 0
+                    ? room.PlanParkingClusters
+                    : Math.Max(1, (int)Math.Round(room.Area / 28.0));
+                double exhaustBySpaces = spaces * 150.0;
+                double exhaustMinRate = Math.Round(vol * 2.0, 0);
+                double exhaust = Math.Max(exhaustBySpaces, exhaustMinRate);
+                double supply = Math.Round(exhaust * 0.8, 0);
+
                 room.NormalizedType = $"Автостоянка ({room.FireCategory})";
-                room.NormCode = "СП 60.13330.2020 / СП 113.13330";
-                room.NormCitation = "Компенсационный приток K=4.0 1/ч, вытяжка по ПДК CO K=5.0 1/ч (дисбаланс -20%)";
-                room.CalculationMethod = "Кратность (Kпр=4.0, Kвыт=5.0)";
-                room.RequiredSupplyAir = Math.Round(vol * 4.0, 0);
-                room.RequiredExhaustAir = Math.Round(vol * 5.0, 0);
-                room.CalculationFormula = $"Lпр = 4.0 × {vol} = {room.RequiredSupplyAir} м³/ч; Lвыт = 5.0 × {vol} = {room.RequiredExhaustAir} м³/ч";
+                room.NormCode = "СП 113.13330.2016 / СП 60.13330.2020";
+                room.NormCitation = $"По машиноместам (150 м³/ч на м/м, min Kвыт=2.0), приток 80% от вытяжки";
+                room.CalculationMethod = $"По м/м ({spaces} м/м, min K=2.0)";
+                room.RequiredSupplyAir = supply;
+                room.RequiredExhaustAir = exhaust;
+                room.CalculationFormula = $"Lвыт = max({spaces}×150, 2.0×{vol}) = {exhaust} м³/ч; Lпр = 0.8×{exhaust} = {supply} м³/ч";
                 room.SystemTag = "П-Паркинг / В-Паркинг";
                 return;
             }
 
-            // 2. Комната уборочного инвентаря / ПУИ (вытяжка K=5, но не менее 100 м3/ч)
-            if (lower.Contains("уборочн") || lower.Contains("пуи") || lower.Contains("уборка"))
+            // 2. Мусорокамера (изолированная вытяжка по СП 54.13330)
+            if (lower.Contains("мусорокамер") || lower.Contains("мусоросбор") || lower.Contains("мусорн"))
+            {
+                room.NormalizedType = "Мусорокамера";
+                room.NormCode = "СП 54.13330.2022 / СП 31-108";
+                room.NormCitation = "Изолированная вытяжка K=2.0 ч⁻¹ (min 100 м³/ч), приток не подается";
+                room.CalculationMethod = "Изолированная вытяжка (K=2.0, min 100)";
+                room.RequiredSupplyAir = 0;
+                room.RequiredExhaustAir = Math.Max(100, Math.Round(vol * 2.0, 0));
+                room.CalculationFormula = $"Lвыт = max(100, 2.0 × {vol}) = {room.RequiredExhaustAir} м³/ч; Lпр = 0";
+                room.SystemTag = "В-Мусор";
+                return;
+            }
+
+            // 3. Комната уборочного инвентаря / ПУИ (вытяжка K=5, но не менее 100 м3/ч)
+            if (lower.Contains("уборочн") || HasWord(lower, "пуи") || lower.Contains("уборка"))
             {
                 room.NormalizedType = "ПУИ / Уборочный инвентарь";
                 room.NormCode = "СП 118.13330.2022 п. 7.2";
@@ -49,38 +77,54 @@ namespace HvacAutoCalculator.DataMapper
                 room.RequiredSupplyAir = 0;
                 room.RequiredExhaustAir = Math.Max(100, Math.Round(vol * 5.0, 0));
                 room.CalculationFormula = $"Lвыт = max(100, 5.0 × {vol}) = {room.RequiredExhaustAir} м³/ч; Lпр = 0 (переток)";
-                room.SystemTag = "ВЕ-С/У";
+                room.SystemTag = "В-СУ";
                 return;
             }
 
-            // 3. Санузел раздельный / совмещенный / душевая (СП 118.13330.2022 табл. 7.1, СП 44.13330.2011)
-            if (lower.Contains("санузел") || lower.Contains("уборная") || lower.Contains("туалет") || lower.Contains("с/у") || lower.Contains("душев"))
+            // 4. Санузел раздельный / совмещенный / душевая (СП 118.13330.2022 табл. 7.1, СП 44.13330.2011)
+            if (lower.Contains("санузел") || lower.Contains("уборн") || lower.Contains("туалет") || lower.Contains("с/у") || lower.Contains("душев"))
             {
                 room.NormalizedType = lower.Contains("душ") ? "Душевая" : "Санузел";
                 room.NormCode = "СП 118.13330.2022 табл. 7.1 / СП 44.13330.2011";
                 room.NormCitation = "50 м³/ч на 1 унитаз, 25 м³/ч на 1 писсуар, 75 м³/ч на 1 душ.сетку (СП 118.13330 / СП 44.13330)";
                 room.CalculationMethod = "По сан. приборам (СП 118.13330)";
 
-                // Автоопределение сан. приборов, если не заданы вручную
                 if (room.ToiletCount == 0 && room.UrinalCount == 0 && room.ShowerCount == 0 && room.SinkCount == 0)
                 {
-                    if (lower.Contains("душ"))
+                    if (room.PlanSanitaryClusters > 0)
+                    {
+                        if (lower.Contains("душ"))
+                        {
+                            room.ShowerCount = room.PlanSanitaryClusters;
+                        }
+                        else if (room.PlanSanitaryClusters <= 2 || lower.Contains("мгн"))
+                        {
+                            room.ToiletCount = 1;
+                            room.SinkCount = room.PlanSanitaryClusters >= 2 ? 1 : 0;
+                        }
+                        else
+                        {
+                            int sinks = room.PlanSanitaryClusters >= 5 ? 2 : 1;
+                            room.ToiletCount = Math.Max(1, room.PlanSanitaryClusters - sinks);
+                            room.SinkCount = sinks;
+                        }
+                    }
+                    else if (lower.Contains("душ"))
                     {
                         room.ShowerCount = Math.Max(1, (int)Math.Round(room.Area / 3.0));
                     }
                     else if (lower.Contains("женск"))
                     {
-                        room.ToiletCount = Math.Max(1, (int)Math.Round(room.Area / 3.0));
+                        room.ToiletCount = Math.Max(1, (int)Math.Round(room.Area / 3.5));
                     }
                     else if (lower.Contains("мужск"))
                     {
-                        room.ToiletCount = Math.Max(1, (int)Math.Round(room.Area / 4.0));
-                        room.UrinalCount = Math.Max(1, (int)Math.Round(room.Area / 4.0));
+                        room.ToiletCount = Math.Max(1, (int)Math.Round(room.Area / 5.0));
+                        room.UrinalCount = Math.Max(1, (int)Math.Round(room.Area / 5.0));
                     }
                     else
                     {
-                        room.ToiletCount = 1;
-                        if (room.Area >= 3.0) room.UrinalCount = 1;
+                        room.ToiletCount = Math.Max(1, (int)Math.Floor(room.Area / 6.0));
                     }
                 }
 
@@ -101,22 +145,49 @@ namespace HvacAutoCalculator.DataMapper
                 return;
             }
 
-            // 4. Электрощитовая / ИБП / СС / КУ АСО (вытяжка K=1, приток 0)
-            if (lower.Contains("электрощитов") || lower.Contains("ибп") || lower.Contains("асо") || lower.Contains("коммуникаций ит") || lower.Contains("сс"))
+            // 5. Серверная / ЦОД (расчет по теплоизбыткам или подпор при локальном охлаждении)
+            if (lower.Contains("серверн") || HasWord(lower, "цод") || lower.Contains("кроссов"))
+            {
+                double qKw = room.HeatGainKw > 0 ? room.HeatGainKw : Math.Round(room.Area * 0.25, 1);
+                double dt = room.DeltaT >= 2 ? room.DeltaT : 8.0;
+                room.NormalizedType = $"Серверная / ЦОД ({room.FireCategory})";
+                room.NormCode = "СП 60.13330.2020 прил. И";
+                if (room.HasLocalCooling)
+                {
+                    room.RequiredSupplyAir = Math.Max(60, Math.Round(vol * 1.5, 0));
+                    room.RequiredExhaustAir = Math.Max(40, Math.Round(vol * 1.0, 0));
+                    room.CalculationMethod = "Подпор при местном охлаждении (Kпр=1.5)";
+                    room.NormCitation = "Местное охлаждение: подпор Kпр=1.5 / Kвыт=1.0 ч⁻¹ от пыли";
+                }
+                else
+                {
+                    double byHeat = Math.Round((3600.0 * qKw) / (1.005 * 1.2 * dt), 0);
+                    room.RequiredSupplyAir = Math.Max(Math.Round(vol * 2.0, 0), byHeat);
+                    room.RequiredExhaustAir = Math.Round(room.RequiredSupplyAir * 0.9, 0);
+                    room.CalculationMethod = $"По теплоизбыткам (Q={qKw} кВт, Δt={dt}°C)";
+                    room.NormCitation = $"Ассимиляция тепла Q={qKw} кВт (Δt={dt}°C) с подпором +10%";
+                }
+                room.CalculationFormula = $"Lпр = {room.RequiredSupplyAir} м³/ч; Lвыт = {room.RequiredExhaustAir} м³/ч";
+                room.SystemTag = "П-Тех / В-Тех";
+                return;
+            }
+
+            // 6. Электрощитовая / ИБП / СС / КУ АСО (точное совпадение без ложных срабатываний на "сс")
+            if (lower.Contains("электрощитов") || HasWord(lower, "грщ") || HasWord(lower, "ибп") || HasWord(lower, "асо") || lower.Contains("коммуникаций ит") || HasWord(lower, "сс") || lower.Contains("слаботоч"))
             {
                 room.NormalizedType = $"Электрощитовая / СС ({room.FireCategory})";
                 room.NormCode = "СП 60.13330.2020 / ПУЭ";
-                room.NormCitation = "Ассимиляция теплоизбытков: вытяжка K=1.0 1/ч, приток не требуется (L_пр=0)";
-                room.CalculationMethod = "Ассимиляция теплоизбытков (K=1.0)";
+                room.NormCitation = "Ассимиляция теплоизбытков: вытяжка K=1.5 1/ч, приток не требуется (L_пр=0)";
+                room.CalculationMethod = "Вытяжка электропомещений (K=1.5)";
                 room.RequiredSupplyAir = 0;
-                room.RequiredExhaustAir = Math.Max(30, Math.Round(vol * 1.0, 0));
-                room.CalculationFormula = $"Lвыт = 1.0 × {vol} = {room.RequiredExhaustAir} м³/ч; Lпр = 0 (мех. приток не требуется)";
+                room.RequiredExhaustAir = Math.Max(30, Math.Round(vol * 1.5, 0));
+                room.CalculationFormula = $"Lвыт = max(30, 1.5 × {vol}) = {room.RequiredExhaustAir} м³/ч; Lпр = 0";
                 room.SystemTag = "В-Тех";
                 return;
             }
 
-            // 5. Дизель-генераторная / Топливохранилище (В1)
-            if (lower.Contains("дизель") || lower.Contains("топлив"))
+            // 7. Дизель-генераторная / Топливохранилище (В1)
+            if (lower.Contains("дизель") || HasWord(lower, "дэс") || lower.Contains("топлив"))
             {
                 room.NormalizedType = $"ДЭС / Топливная ({room.FireCategory})";
                 room.NormCode = "СП 60.13330.2020";
@@ -129,66 +200,93 @@ namespace HvacAutoCalculator.DataMapper
                 return;
             }
 
-            // 6. Венткамера / Холодильный центр / АУГПТ
+            // 8. Венткамера / Холодильный центр / АУГПТ
             if (lower.Contains("венткамер") || lower.Contains("холодильн") || lower.Contains("кондиционир") || lower.Contains("аугпт"))
             {
                 room.NormalizedType = $"Венткамера / Тех ({room.FireCategory})";
-                room.NormCode = "СП 60.13330.2020 п. 7.1";
-                room.NormCitation = "Кратность воздухообмена: приток K=1.0 1/ч, вытяжка K=1.0 1/ч";
-                room.CalculationMethod = "По кратности (K=1.0)";
-                room.RequiredSupplyAir = Math.Round(vol * 1.0, 0);
-                room.RequiredExhaustAir = Math.Round(vol * 1.0, 0);
-                room.CalculationFormula = $"Lпр = 1.0 × {vol} = {room.RequiredSupplyAir} м³/ч; Lвыт = 1.0 × {vol} = {room.RequiredExhaustAir} м³/ч";
+                room.NormCode = "СП 60.13330.2020 п. 7.10";
+                double sk = lower.Contains("приточ") ? 1.5 : (lower.Contains("вытяж") ? 0.5 : 1.0);
+                double ek = lower.Contains("приточ") ? 0.5 : (lower.Contains("вытяж") ? 1.5 : 1.0);
+                room.NormCitation = $"Кратность воздухообмена венткамеры: Kпр={sk}, Kвыт={ek} 1/ч";
+                room.CalculationMethod = $"По кратности (Kпр={sk}, Kвыт={ek})";
+                room.RequiredSupplyAir = Math.Round(vol * sk, 0);
+                room.RequiredExhaustAir = Math.Round(vol * ek, 0);
+                room.CalculationFormula = $"Lпр = {sk} × {vol} = {room.RequiredSupplyAir} м³/ч; Lвыт = {ek} × {vol} = {room.RequiredExhaustAir} м³/ч";
                 room.SystemTag = "П-Тех / В-Тех";
                 return;
             }
 
-            // 7. ИТП / Насосная станция / Водомерный узел
-            if (lower.Contains("итп") || lower.Contains("тепловой") || lower.Contains("насосн") || lower.Contains("кнс") || lower.Contains("водомер"))
+            // 9. ИТП / Насосная станция / Водомерный узел
+            if (HasWord(lower, "итп") || lower.Contains("тепловой") || lower.Contains("насосн") || HasWord(lower, "кнс") || lower.Contains("водомер"))
             {
+                double kRate = (lower.Contains("пожаротуш") || lower.Contains("водомер")) ? 1.5 : 3.0;
                 room.NormalizedType = $"ИТП / Насосная ({room.FireCategory})";
                 room.NormCode = "СП 41-101-95 / СП 60.13330.2020";
-                room.NormCitation = "Кратность механической вентиляции: приток K=3.0, вытяжка K=3.0";
-                room.CalculationMethod = "По кратности (K=3.0)";
-                room.RequiredSupplyAir = Math.Round(vol * 3.0, 0);
-                room.RequiredExhaustAir = Math.Round(vol * 3.0, 0);
-                room.CalculationFormula = $"Lпр = 3.0 × {vol} = {room.RequiredSupplyAir} м³/ч; Lвыт = 3.0 × {vol} = {room.RequiredExhaustAir} м³/ч";
+                room.NormCitation = $"Кратность механической вентиляции: приток K={kRate}, вытяжка K={kRate}";
+                room.CalculationMethod = $"По кратности (K={kRate})";
+                room.RequiredSupplyAir = Math.Round(vol * kRate, 0);
+                room.RequiredExhaustAir = Math.Round(vol * kRate, 0);
+                room.CalculationFormula = $"Lпр = {kRate} × {vol} = {room.RequiredSupplyAir} м³/ч; Lвыт = {kRate} × {vol} = {room.RequiredExhaustAir} м³/ч";
                 room.SystemTag = "П-Тех / В-Тех";
                 return;
             }
 
-            // 8. Тамбур-шлюз / Лифтовой холл с подпором
-            if (lower.Contains("тамбур") || lower.Contains("лифтовой холл"))
+            // 10. Тамбур-шлюз / Лифтовой холл с подпором ПД vs обычный тамбур с ВТЗ
+            if (lower.Contains("тамбур-шлюз") || lower.Contains("подпор") || lower.Contains("лифтовой холл"))
             {
-                room.NormalizedType = "Тамбур-шлюз / Лифтовой холл";
-                room.NormCode = "СП 7.13130.2013 / СП 60.13330.2020";
-                room.NormCitation = "Подпор воздуха при пожаре/избыточном давлении не менее 20 Па (L >= 100 м3/ч)";
-                room.CalculationMethod = "Подпор воздуха (ΔP ≥ 20 Па)";
-                room.RequiredSupplyAir = Math.Max(100, Math.Round(vol * 1.5, 0));
+                room.NormalizedType = "Тамбур-шлюз ПД";
+                room.NormCode = "СП 7.13130.2013 п. 7.14";
+                room.NormCitation = "Аварийный подпор воздуха при пожаре (v=1.3 м/с через дверь F=2.0 м², ΔP ≥ 20 Па)";
+                room.CalculationMethod = "Противодымный подпор ПД";
+                room.RequiredSupplyAir = Math.Round(3600 * 2.0 * 1.3, 0);
                 room.RequiredExhaustAir = 0;
-                room.CalculationFormula = $"Lпр = max(100, 1.5 × {vol}) = {room.RequiredSupplyAir} м³/ч; Lвыт = 0 (избыточное давление ≥ 20 Па)";
+                room.CalculationFormula = $"L_ПД = 3600 × 2.0 × 1.3 = {room.RequiredSupplyAir} м³/ч (аварийная ПД)";
                 room.SystemTag = "ПД-Подпор";
                 return;
             }
 
-            // 9. Офисные / Рабочие помещения / Переговорные (строго по людям по СП 60.13330 и СанПиН)
-            if (lower.Contains("офис") || lower.Contains("кабинет") || lower.Contains("переговор") || lower.Contains("диспетчер") || lower.Contains("охрана") || lower.Contains("пост") || lower.Contains("администр"))
+            // 11. Кухня / Столовая / Буфет
+            if (lower.Contains("кухн") || lower.Contains("столов") || lower.Contains("буфет") || lower.Contains("приема пищи"))
             {
-                int people = room.PeopleCount > 0 
-                    ? room.PeopleCount 
-                    : Math.Max(1, (int)Math.Ceiling(room.Area / 6.0)); // 6 м2 на 1 раб. место по СанПиН 1.2.3685-21
-                room.PeopleCount = people;
+                bool hot = lower.Contains("кухн") || lower.Contains("горяч");
+                double sk = hot ? 3.0 : 2.0;
+                double ek = hot ? 4.0 : 3.0;
+                room.NormalizedType = hot ? "Кухня / Горячий цех" : "Столовая / Буфет";
+                room.NormCode = "СП 60.13330.2020 / СП 118.13330";
+                room.NormCitation = $"Разрежение в зоне пищеблока: Kпр={sk}, Kвыт={ek} ч⁻¹";
+                room.CalculationMethod = $"По кратности (Kпр={sk}, Kвыт={ek})";
+                room.RequiredSupplyAir = Math.Round(vol * sk, 0);
+                room.RequiredExhaustAir = Math.Round(vol * ek, 0);
+                room.CalculationFormula = $"Lпр = {sk} × {vol} = {room.RequiredSupplyAir} м³/ч; Lвыт = {ek} × {vol} = {room.RequiredExhaustAir} м³/ч";
+                room.SystemTag = "П-Общ / В-Кухня";
+                return;
+            }
 
-                double ratePerPerson = room.HasNaturalVentilation ? 40.0 : 60.0;
+            // 12. Офисные / Рабочие помещения / Переговорные (строго по людям по СП 60.13330 прил. Ж и СанПиН)
+            if (lower.Contains("офис") || lower.Contains("кабинет") || lower.Contains("переговор") || lower.Contains("диспетчер") || lower.Contains("охрана") || HasWord(lower, "пост") || lower.Contains("администр"))
+            {
+                int people = room.PeopleCount > 0
+                    ? room.PeopleCount
+                    : (room.PlanFurnitureClusters > 0
+                        ? room.PlanFurnitureClusters
+                        : Math.Max(1, (int)Math.Ceiling(room.Area / 6.0)));
+                room.PeopleCount = people;
+                if (room.PlanWindowCount > 0) room.HasNaturalVentilation = true;
+
+                double ratePerPerson = room.HasNaturalVentilation ? 40.0 : (lower.Contains("переговор") ? 30.0 : 60.0);
+                double byPeople = Math.Round(people * ratePerPerson, 0);
+                double minExchange = Math.Round(vol * 1.0, 0);
+                double flow = Math.Max(byPeople, minExchange);
+
                 room.NormalizedType = "Офис / Рабочее помещение";
-                room.NormCode = "СП 60.13330.2020 п. 7.1 / СанПиН 1.2.3685-21";
-                room.NormCitation = $"Санитарная норма по людям: {ratePerPerson} м³/ч на 1 человека ({people} чел. по СанПиН 1.2.3685-21, 6 м²/чел)";
-                room.CalculationMethod = $"По числу людей ({people} чел × {ratePerPerson} м³/ч)";
-                
-                double flow = Math.Round(people * ratePerPerson, 0);
+                room.NormCode = "СП 60.13330.2020 прил. Ж / СанПиН 1.2.3685-21";
+                room.NormCitation = $"Санитарная норма: {ratePerPerson} м³/ч на чел ({people} чел), контроль min K=1.0 ч⁻¹";
+                room.CalculationMethod = minExchange > byPeople
+                    ? $"Мин. кратность K=1.0 (по людям {byPeople} < {minExchange})"
+                    : $"По числу людей ({people} чел × {ratePerPerson} м³/ч)";
                 room.RequiredSupplyAir = flow;
-                room.RequiredExhaustAir = flow; // Баланс по СП 60.13330.2020
-                room.CalculationFormula = $"Lпр = {people} чел × {ratePerPerson} = {flow} м³/ч; Lвыт = {flow} м³/ч (по балансу СП 60.13330 / СанПиН)";
+                room.RequiredExhaustAir = flow;
+                room.CalculationFormula = $"Lпр = Lвыт = max({people}×{ratePerPerson}, 1.0×{vol}) = {flow} м³/ч";
                 room.SystemTag = "П-Общ / В-Общ";
                 return;
             }
@@ -237,42 +335,55 @@ namespace HvacAutoCalculator.DataMapper
             }
         }
 
+        private async Task TryEnrichWithPlanLlmAsync(Room room)
+        {
+            if (room.LlmAnalyzed) return;
+            try
+            {
+                var mapper = new LlmSemanticMapper(_httpClient, _llmUrl);
+                var ai = await mapper.AnalyzeRoomWithPlanAsync(room);
+                if (ai == null) return;
+
+                room.LlmAnalyzed = true;
+                room.LlmModel = Environment.GetEnvironmentVariable("OLLAMA_MODEL") ?? "qwen2.5:7b";
+                room.LlmReasoning = ai.Reasoning;
+                if (ai.Toilets > 0) room.ToiletCount = ai.Toilets;
+                if (ai.Urinals > 0) room.UrinalCount = ai.Urinals;
+                if (ai.Showers > 0) room.ShowerCount = ai.Showers;
+                if (ai.Sinks > 0) room.SinkCount = ai.Sinks;
+                if (ai.PeopleCount > 0) room.PeopleCount = ai.PeopleCount;
+                if (ai.OccupancyMode == "natural") room.HasNaturalVentilation = true;
+                if (ai.HeatGainKw > 0) room.HeatGainKw = ai.HeatGainKw;
+                if (ai.HasLocalCooling) room.HasLocalCooling = true;
+            }
+            catch
+            {
+                // Ollama может быть не запущена локально — продолжаем с OCG-слоями и СП 60.13330
+            }
+        }
+
         private async Task<bool> TryClassifyWithLlmAsync(Room room)
         {
             try
             {
-                var payload = new
-                {
-                    model = "llama3:8b",
-                    prompt = $"Классифицируй помещение для вентиляции по СП 60.13330. Наименование: «{room.RawName}». Ответь JSON с полями normalizedType, normCode, supplyK, exhaustK, systemTag.",
-                    stream = false,
-                    format = "json"
-                };
+                var mapper = new LlmSemanticMapper(_httpClient, _llmUrl);
+                var ai = await mapper.AnalyzeRoomWithPlanAsync(room);
+                if (ai == null || (ai.SupplyK <= 0 && ai.ExhaustK <= 0)) return false;
 
-                var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(2.0));
-                var response = await _httpClient.PostAsync($"{_llmUrl}/api/generate", content, cts.Token);
+                room.LlmAnalyzed = true;
+                room.LlmModel = Environment.GetEnvironmentVariable("OLLAMA_MODEL") ?? "qwen2.5:7b";
+                room.LlmReasoning = ai.Reasoning;
+                room.NormalizedType = string.IsNullOrWhiteSpace(ai.NormalizedType) ? "Помещение" : ai.NormalizedType;
+                room.NormCode = string.IsNullOrWhiteSpace(ai.NormCode) ? "СП 60.13330.2020" : ai.NormCode;
+                room.SystemTag = string.IsNullOrWhiteSpace(ai.SystemTag) ? "П1/В1" : ai.SystemTag;
 
-                if (!response.IsSuccessStatusCode) return false;
-
-                var respString = await response.Content.ReadAsStringAsync();
-                using var doc = JsonDocument.Parse(respString);
-                string responseText = doc.RootElement.GetProperty("response").GetString() ?? "";
-
-                using var innerDoc = JsonDocument.Parse(responseText);
-                var root = innerDoc.RootElement;
-
-                room.NormalizedType = root.GetProperty("normalizedType").GetString() ?? "Помещение";
-                room.NormCode = root.GetProperty("normCode").GetString() ?? "СП 60.13330.2020";
-                double sk = root.GetProperty("supplyK").GetDouble();
-                double ek = root.GetProperty("exhaustK").GetDouble();
-                room.SystemTag = root.GetProperty("systemTag").GetString() ?? "П1/В1";
-
-                room.RequiredSupplyAir = Math.Round(room.Volume * sk, 0);
-                room.RequiredExhaustAir = Math.Round(room.Volume * ek, 0);
-                room.CalculationMethod = $"LLM / По кратности (Kпр={sk}, Kвыт={ek})";
-                room.CalculationFormula = $"Lпр = {sk} × {room.Volume} = {room.RequiredSupplyAir} м³/ч; Lвыт = {ek} × {room.Volume} = {room.RequiredExhaustAir} м³/ч";
-                room.NormCitation = $"Классифицировано LLM (Kпр={sk}, Kвыт={ek})";
+                room.RequiredSupplyAir = Math.Round(room.Volume * ai.SupplyK, 0);
+                room.RequiredExhaustAir = Math.Round(room.Volume * ai.ExhaustK, 0);
+                room.CalculationMethod = $"LLM / По кратности (Kпр={ai.SupplyK}, Kвыт={ai.ExhaustK})";
+                room.CalculationFormula = $"Lпр = {ai.SupplyK} × {room.Volume} = {room.RequiredSupplyAir} м³/ч; Lвыт = {ai.ExhaustK} × {room.Volume} = {room.RequiredExhaustAir} м³/ч";
+                room.NormCitation = string.IsNullOrWhiteSpace(ai.Reasoning)
+                    ? $"Классифицировано LLM (Kпр={ai.SupplyK}, Kвыт={ai.ExhaustK})"
+                    : ai.Reasoning;
                 return true;
             }
             catch

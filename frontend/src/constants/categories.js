@@ -1,4 +1,4 @@
-// Классификатор и цветовая палитра категорий помещений СП 60.13330 / СП 118.13330
+// Классификатор и цветовая палитра категорий помещений СП 60.13330 / СП 118.13330 / СП 113.13330 / СП 7.13130
 export const ROOM_CATEGORIES = {
   parking: {
     id: 'parking',
@@ -27,9 +27,27 @@ export const ROOM_CATEGORIES = {
     badge: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
     tag: 'В-СУ'
   },
+  waste: {
+    id: 'waste',
+    label: 'Мусорокамера (Изолир.)',
+    color: '#ec4899', // Pink
+    fill: 'rgba(236, 72, 153, 0.22)',
+    border: '#ec4899',
+    badge: 'bg-pink-500/20 text-pink-300 border-pink-500/40',
+    tag: 'В-Мусор'
+  },
+  server: {
+    id: 'server',
+    label: 'Серверная / ЦОД / ИБП',
+    color: '#8b5cf6', // Violet
+    fill: 'rgba(139, 92, 246, 0.22)',
+    border: '#8b5cf6',
+    badge: 'bg-violet-500/20 text-violet-300 border-violet-500/40',
+    tag: 'П-Тех / В-Тех'
+  },
   electrical: {
     id: 'electrical',
-    label: 'Электрощитовая / СС',
+    label: 'Электрощитовая / ГРЩ / СС',
     color: '#a855f7', // Purple
     fill: 'rgba(168, 85, 247, 0.22)',
     border: '#a855f7',
@@ -38,7 +56,7 @@ export const ROOM_CATEGORIES = {
   },
   technical: {
     id: 'technical',
-    label: 'ИТП / Насосная / КНС',
+    label: 'ИТП / Насосная / КНС / ДЭС',
     color: '#f43f5e', // Rose
     fill: 'rgba(244, 63, 94, 0.22)',
     border: '#f43f5e',
@@ -47,12 +65,30 @@ export const ROOM_CATEGORIES = {
   },
   ventilation: {
     id: 'ventilation',
-    label: 'Венткамера / ОВиК',
+    label: 'Венткамера / ХЦ / АУПТ',
     color: '#10b981', // Emerald
     fill: 'rgba(16, 185, 129, 0.22)',
     border: '#10b981',
     badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
     tag: 'П1 / В1'
+  },
+  smokeLock: {
+    id: 'smokeLock',
+    label: 'Тамбур-шлюз ПД (Пожар)',
+    color: '#f97316', // Orange
+    fill: 'rgba(249, 115, 22, 0.22)',
+    border: '#f97316',
+    badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+    tag: 'ПД-Подпор'
+  },
+  kitchen: {
+    id: 'kitchen',
+    label: 'Кухня / Столовая / Буфет',
+    color: '#eab308', // Yellow
+    fill: 'rgba(234, 179, 8, 0.22)',
+    border: '#eab308',
+    badge: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40',
+    tag: 'П1 / В-Кухня'
   },
   common: {
     id: 'common',
@@ -61,7 +97,7 @@ export const ROOM_CATEGORIES = {
     fill: 'rgba(2, 132, 199, 0.22)',
     border: '#0284c7',
     badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
-    tag: 'П-МОП'
+    tag: 'П1 / В1'
   },
   office: {
     id: 'office',
@@ -74,7 +110,7 @@ export const ROOM_CATEGORIES = {
   },
   storage: {
     id: 'storage',
-    label: 'Склад / Кладовая',
+    label: 'Склад / Кладовая / Архив',
     color: '#64748b', // Slate
     fill: 'rgba(100, 116, 139, 0.22)',
     border: '#64748b',
@@ -83,35 +119,87 @@ export const ROOM_CATEGORIES = {
   }
 };
 
-export function getRoomCategory(room) {
+function hasWord(text, word) {
+  return new RegExp(`(^|[^а-яёa-z0-9])${word}([^а-яёa-z0-9]|$)`, 'i').test(text);
+}
+
+export function detectRoomCategoryId(room) {
   const lower = ((room.rawName || '') + ' ' + (room.normalizedType || '')).toLowerCase();
 
-  if (lower.includes('автостоянк') || lower.includes('паркинг') || lower.includes('автомобил') || lower.includes('машино')) {
-    return ROOM_CATEGORIES.parking;
+  if (lower.includes('мусорокамер') || lower.includes('мусоросбор') || lower.includes('мусорн')) {
+    return 'waste';
   }
   if (lower.includes('санузел') || lower.includes('уборн') || lower.includes('туалет') || lower.includes('с/у') || lower.includes('душев')) {
-    return ROOM_CATEGORIES.bathroom;
+    return 'bathroom';
   }
-  if (lower.includes('пуи') || lower.includes('уборочн') || lower.includes('уборка') || lower.includes('инвентар')) {
-    return ROOM_CATEGORIES.cleaning;
+  if (hasWord(lower, 'пуи') || lower.includes('уборочн') || lower.includes('уборка')) {
+    return 'cleaning';
   }
-  if (lower.includes('электрощит') || lower.includes('грщ') || lower.includes('ибп') || lower.includes('асо') || lower.includes('сс') || lower.includes('связ') || lower.includes('кроссов')) {
-    return ROOM_CATEGORIES.electrical;
+  if (lower.includes('серверн') || hasWord(lower, 'цод') || lower.includes('кроссов') || hasWord(lower, 'атс')) {
+    return 'server';
   }
-  if (lower.includes('итп') || lower.includes('тепловой') || lower.includes('насосн') || lower.includes('кнс') || lower.includes('водомер')) {
-    return ROOM_CATEGORIES.technical;
+  if (
+    lower.includes('электрощит') ||
+    hasWord(lower, 'грщ') ||
+    hasWord(lower, 'ибп') ||
+    hasWord(lower, 'асо') ||
+    hasWord(lower, 'сс') ||
+    lower.includes('слаботоч') ||
+    lower.includes('аккумулятор')
+  ) {
+    return 'electrical';
   }
-  if (lower.includes('венткамер') || lower.includes('холодильн') || lower.includes('кондиционир') || lower.includes('аугпт')) {
-    return ROOM_CATEGORIES.ventilation;
+  if (
+    hasWord(lower, 'итп') ||
+    lower.includes('тепловой пункт') ||
+    lower.includes('насосн') ||
+    hasWord(lower, 'кнс') ||
+    lower.includes('водомер') ||
+    lower.includes('дизель') ||
+    hasWord(lower, 'дэс') ||
+    lower.includes('топлив')
+  ) {
+    return 'technical';
   }
-  if (lower.includes('тамбур') || lower.includes('лифтовой') || lower.includes('коридор') || lower.includes('моп') || lower.includes('вестибюл') || lower.includes('лестнич')) {
-    return ROOM_CATEGORIES.common;
+  if (lower.includes('венткамер') || lower.includes('холодильн') || lower.includes('кондиционир')) {
+    return 'ventilation';
   }
-  if (lower.includes('офис') || lower.includes('кабинет') || lower.includes('переговор') || lower.includes('диспетчер') || lower.includes('охрана')) {
-    return ROOM_CATEGORIES.office;
+  if (
+    room.isFireLock === true ||
+    lower.includes('тамбур-шлюз') ||
+    lower.includes('подпор') ||
+    (/лифтов(ой|ый)\s+холл/i.test(lower) && room.isFireLock !== false)
+  ) {
+    return 'smokeLock';
   }
-  if (lower.includes('кладов') || lower.includes('склад') || lower.includes('мусор') || lower.includes('хранен') || lower.includes('архив')) {
-    return ROOM_CATEGORIES.storage;
+  if (lower.includes('кухн') || lower.includes('столов') || lower.includes('буфет') || lower.includes('приема пищи') || lower.includes('горяч')) {
+    return 'kitchen';
   }
-  return ROOM_CATEGORIES.storage;
+  if (lower.includes('кладов') || lower.includes('склад') || lower.includes('хранен') || lower.includes('архив') || lower.includes('инвентар')) {
+    return 'storage';
+  }
+  if (lower.includes('тамбур') || lower.includes('коридор') || hasWord(lower, 'моп') || lower.includes('вестибюл') || lower.includes('лестнич') || lower.includes('холл')) {
+    return 'common';
+  }
+  if (lower.includes('автостоянк') || lower.includes('паркинг') || lower.includes('автомобил') || lower.includes('машино') || lower.includes('рампа')) {
+    return 'parking';
+  }
+  if (
+    lower.includes('офис') ||
+    lower.includes('кабинет') ||
+    lower.includes('переговор') ||
+    lower.includes('диспетчер') ||
+    lower.includes('охрана') ||
+    hasWord(lower, 'пост') ||
+    lower.includes('администр') ||
+    lower.includes('коворкинг')
+  ) {
+    return 'office';
+  }
+  return 'storage';
+}
+
+export function getRoomCategory(room) {
+  const id = detectRoomCategoryId(room);
+  return ROOM_CATEGORIES[id] || ROOM_CATEGORIES.storage;
 }

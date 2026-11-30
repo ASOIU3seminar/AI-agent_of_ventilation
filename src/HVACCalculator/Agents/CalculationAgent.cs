@@ -21,11 +21,13 @@ namespace HvacAutoCalculator.HVACCalculator.Agents
             double supplyFlow = 0;
             double exhaustFlow = 0;
 
-            // 1. Расчет по людям (для офисов, кабинетов)
+            // 1. Расчет по людям (для офисов, кабинетов по СП 60.13330 Прил. Ж)
             if (room.PeopleCount > 0)
             {
-                double normPerPerson = room.HasNaturalVentilation ? 30.0 : 60.0;
-                supplyFlow = room.PeopleCount * normPerPerson;
+                double normPerPerson = room.HasNaturalVentilation ? 40.0 : 60.0;
+                double byPeople = room.PeopleCount * normPerPerson;
+                double minExchange = room.Volume * 1.0;
+                supplyFlow = Math.Max(byPeople, minExchange);
                 exhaustFlow = supplyFlow; // По умолчанию баланс в помещении
             }
 

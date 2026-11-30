@@ -14,18 +14,52 @@ namespace HvacAutoCalculator.HVACCalculator.Controllers
     public class HvacController : ControllerBase
     {
         private readonly DwgParser _dwgParser;
+        private readonly PdfFloorPlanParser _pdfParser;
         private readonly ExcelInputReader _excelReader;
         private readonly RoomMergeService _mergeService;
         private readonly AirExchangeEngine _engine;
         private readonly HovsReportBuilder _reportBuilder;
 
-        public HvacController(DwgParser dwgParser, ExcelInputReader excelReader, RoomMergeService mergeService, AirExchangeEngine engine, HovsReportBuilder reportBuilder)
+        public HvacController(
+            DwgParser dwgParser,
+            PdfFloorPlanParser pdfParser,
+            ExcelInputReader excelReader,
+            RoomMergeService mergeService,
+            AirExchangeEngine engine,
+            HovsReportBuilder reportBuilder)
         {
             _dwgParser = dwgParser;
+            _pdfParser = pdfParser;
             _excelReader = excelReader;
             _mergeService = mergeService;
             _engine = engine;
             _reportBuilder = reportBuilder;
+        }
+
+        [HttpPost("analyze")]
+        public async Task<IActionResult> AnalyzePlan([FromForm] IFormFile cadFile)
+        {
+            if (cadFile == null || cadFile.Length == 0)
+                return BadRequest("Необходим PDF или DWG файл плана.");
+
+            var ext = Path.GetExtension(cadFile.FileName)?.ToLowerInvariant();
+            var tempCad = Path.GetTempFileName() + (string.IsNullOrEmpty(ext) ? ".pdf" : ext);
+            using (var stream = new FileStream(tempCad, FileMode.Create))
+                await cadFile.CopyToAsync(stream);
+
+            try
+            {
+                var rawRooms = ext == ".pdf"
+                    ? await _pdfParser.ExtractGeometryAsync(tempCad)
+                    : await _dwgParser.ExtractGeometryAsync(tempCad);
+
+                var analyzedRooms = await _mergeService.MergeAsync(rawRooms, new System.Collections.Generic.Dictionary<string, RoomAttributes>());
+                return Ok(new { rooms = analyzedRooms });
+            }
+            finally
+            {
+                if (System.IO.File.Exists(tempCad)) System.IO.File.Delete(tempCad);
+            }
         }
 
         [HttpPost("calculate")]

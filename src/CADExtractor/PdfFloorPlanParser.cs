@@ -19,6 +19,11 @@ namespace HvacAutoCalculator.CADExtractor
         private static readonly Regex ToUnicodeRefRegex = new(@"/ToUnicode\s+(\d+)\s+0\s+R", RegexOptions.Compiled);
         private static readonly Regex BfCharRegex = new(@"<([0-9a-fA-F]{4})>\s*<([0-9a-fA-F]{4})>", RegexOptions.Compiled);
 
+        private static readonly Regex OcgHexNameRegex = new(@"/Name\s*<([0-9a-fA-F]+)>", RegexOptions.Compiled);
+        private static readonly Regex OcgLitNameRegex = new(@"/Name\s*\(([^)]+)\)", RegexOptions.Compiled);
+        private static readonly Regex OcPropRegex = new(@"/(oc\d+|MC\d+)\s+(\d+)\s+0\s+R", RegexOptions.Compiled);
+        private static readonly Regex PdfTokenRegex = new(@"/([A-Za-z0-9_]+)|(-?\d+(?:\.\d+)?)|([a-zA-Z*']+)", RegexOptions.Compiled);
+
         private static readonly Regex TfRegex = new(@"/(F\d+)\s+[0-9\.]+\s+Tf", RegexOptions.Compiled);
         private static readonly Regex TmRegex = new(@"([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+Tm", RegexOptions.Compiled);
         private static readonly Regex HexTjRegex = new(@"<([0-9a-fA-F]+)>\s*Tj", RegexOptions.Compiled);
@@ -42,6 +47,13 @@ namespace HvacAutoCalculator.CADExtractor
             public string Text { get; set; } = string.Empty;
         }
 
+        private class LayerCluster
+        {
+            public double Cx { get; set; }
+            public double Cy { get; set; }
+            public int Count { get; set; }
+        }
+
         public Task<IEnumerable<Room>> ExtractGeometryAsync(string filePath)
         {
             return ExtractGeometryWithScaleAsync(filePath, 200.0);
@@ -59,6 +71,40 @@ namespace HvacAutoCalculator.CADExtractor
                 objects[id] = (m.Groups[2].Value, m.Groups[2].Index);
             }
 
+            // 1. OCG-слои чертежа
+            var ocgNamesByObjId = new Dictionary<int, string>();
+            foreach (var kvp in objects.Where(x => x.Value.Body.Contains("/OCG")))
+            {
+                string name = string.Empty;
+                var hexM = OcgHexNameRegex.Match(kvp.Value.Body);
+                if (hexM.Success)
+                {
+                    name = DecodeUtf16Hex(hexM.Groups[1].Value);
+                }
+                else
+                {
+                    var litM = OcgLitNameRegex.Match(kvp.Value.Body);
+                    if (litM.Success) name = litM.Groups[1].Value;
+                }
+                if (!string.IsNullOrWhiteSpace(name))
+                    ocgNamesByObjId[kvp.Key] = name.Trim();
+            }
+
+            var ocTagToCategory = new Dictionary<string, string>();
+            foreach (var kvp in objects.Where(x => x.Value.Body.Contains("/Properties") || x.Value.Body.Contains("/oc")))
+            {
+                foreach (Match pm in OcPropRegex.Matches(kvp.Value.Body))
+                {
+                    int refId = int.Parse(pm.Groups[2].Value);
+                    if (ocgNamesByObjId.TryGetValue(refId, out string? layerName))
+                    {
+                        string? cat = ClassifyOcgLayer(layerName);
+                        if (cat != null) ocTagToCategory[pm.Groups[1].Value] = cat;
+                    }
+                }
+            }
+
+            // 2. Шрифты и CMap
             var fontToObj = new Dictionary<string, int>();
             foreach (var kvp in objects.Where(x => x.Value.Body.Contains("/Font")))
             {
@@ -84,62 +130,92 @@ namespace HvacAutoCalculator.CADExtractor
                 fontCmaps[kvp.Key] = cmap;
             }
 
+            // 3. Токены текста и векторная геометрия по OCG-слоям
             var tokens = new List<PdfTextToken>();
+            var layerPoints = new Dictionary<string, List<(double X, double Y)>>
+            {
+                ["sanitary"] = new(),
+                ["furniture"] = new(),
+                ["parking"] = new(),
+                ["windows"] = new(),
+                ["doors"] = new(),
+                ["equipment"] = new()
+            };
+
+            bool hasOcgMappings = ocTagToCategory.Count > 0;
+
             foreach (var kvp in objects.Where(x => x.Value.Body.Contains("stream")))
             {
                 string streamText = DecompressObjectStream(rawBytes, rawLatin, kvp.Value.Body, kvp.Value.StartOffset);
-                if (string.IsNullOrEmpty(streamText) || (!streamText.Contains("Tj") && !streamText.Contains("TJ"))) continue;
+                if (string.IsNullOrEmpty(streamText)) continue;
 
-                string curFont = "F1";
-                double curX = 0;
-                double curY = 0;
-
-                using var sr = new StringReader(streamText);
-                string? line;
-                while ((line = sr.ReadLine()) != null)
+                if (streamText.Contains("Tj") || streamText.Contains("TJ"))
                 {
-                    var tfM = TfRegex.Match(line);
-                    if (tfM.Success) curFont = tfM.Groups[1].Value;
+                    string curFont = "F1";
+                    double curX = 0;
+                    double curY = 0;
 
-                    var tmM = TmRegex.Match(line);
-                    if (tmM.Success)
+                    using var sr = new StringReader(streamText);
+                    string? line;
+                    while ((line = sr.ReadLine()) != null)
                     {
-                        curX = ParseDouble(tmM.Groups[5].Value, curX);
-                        curY = ParseDouble(tmM.Groups[6].Value, curY);
-                    }
+                        var tfM = TfRegex.Match(line);
+                        if (tfM.Success) curFont = tfM.Groups[1].Value;
 
-                    var hexM = HexTjRegex.Match(line);
-                    if (hexM.Success)
-                    {
-                        string decoded = fontCmaps.TryGetValue(curFont, out var cmap)
-                            ? DecodeCidHex(hexM.Groups[1].Value, cmap)
-                            : string.Empty;
-                        if (!string.IsNullOrWhiteSpace(decoded))
+                        var tmM = TmRegex.Match(line);
+                        if (tmM.Success)
                         {
-                            tokens.Add(new PdfTextToken { X = curX, Y = curY, Font = curFont, Text = decoded.Trim() });
+                            curX = ParseDouble(tmM.Groups[5].Value, curX);
+                            curY = ParseDouble(tmM.Groups[6].Value, curY);
                         }
-                    }
-                    else
-                    {
-                        var litM = LiteralTjRegex.Match(line);
-                        if (litM.Success && !string.IsNullOrWhiteSpace(litM.Groups[1].Value))
+
+                        var hexM = HexTjRegex.Match(line);
+                        if (hexM.Success)
                         {
-                            tokens.Add(new PdfTextToken { X = curX, Y = curY, Font = curFont, Text = litM.Groups[1].Value.Trim() });
+                            string decoded = fontCmaps.TryGetValue(curFont, out var cmap)
+                                ? DecodeCidHex(hexM.Groups[1].Value, cmap)
+                                : string.Empty;
+                            if (!string.IsNullOrWhiteSpace(decoded))
+                            {
+                                tokens.Add(new PdfTextToken { X = curX, Y = curY, Font = curFont, Text = decoded.Trim() });
+                            }
+                        }
+                        else
+                        {
+                            var litM = LiteralTjRegex.Match(line);
+                            if (litM.Success && !string.IsNullOrWhiteSpace(litM.Groups[1].Value))
+                            {
+                                tokens.Add(new PdfTextToken { X = curX, Y = curY, Font = curFont, Text = litM.Groups[1].Value.Trim() });
+                            }
                         }
                     }
                 }
+
+                if (hasOcgMappings && streamText.Contains("/OC"))
+                {
+                    ExtractOcgLayerPoints(streamText, ocTagToCategory, layerPoints);
+                }
             }
 
-            // Определение высоты этажа из чертежа (без вычитания плиты)
+            var clustered = new Dictionary<string, List<LayerCluster>>
+            {
+                ["sanitary"] = ClusterPoints(layerPoints["sanitary"], 120),
+                ["furniture"] = ClusterPoints(layerPoints["furniture"], 220),
+                ["parking"] = ClusterPoints(layerPoints["parking"], 350),
+                ["windows"] = ClusterPoints(layerPoints["windows"], 250),
+                ["doors"] = ClusterPoints(layerPoints["doors"], 180),
+                ["equipment"] = ClusterPoints(layerPoints["equipment"], 220)
+            };
+
+            // 4. Определение высоты этажа из чертежа
             double floorHeight = 3.6;
-            var otmToken = tokens.FirstOrDefault(t => t.Text.Contains("-18,600") || t.Text.Contains("-18.600"));
-            if (otmToken != null) floorHeight = 3.6;
+            if (tokens.Any(t => t.Text.Contains("-18,600") || t.Text.Contains("-18.600"))) floorHeight = 3.6;
             else if (tokens.Any(t => t.Text.Contains("-15,000") || t.Text.Contains("-15.000"))) floorHeight = 3.6;
             else if (tokens.Any(t => t.Text.Contains("-11,400") || t.Text.Contains("-11.400"))) floorHeight = 3.6;
             else if (tokens.Any(t => t.Text.Contains("-8,100") || t.Text.Contains("-8.100"))) floorHeight = 3.3;
             else if (tokens.Any(t => t.Text.Contains("-4,800") || t.Text.Contains("-4.800"))) floorHeight = 3.3;
 
-            // Сборка составных номеров
+            // 5. Сборка составных номеров и экспликации
             var compositeBases = tokens.Where(t => CompositeBasePattern.IsMatch(t.Text) && !DateRegex.IsMatch(t.Text)).ToList();
             var mergedRoomTokens = new List<PdfTextToken>();
             var usedSuffixes = new HashSet<PdfTextToken>();
@@ -189,14 +265,8 @@ namespace HvacAutoCalculator.CADExtractor
                     ((Math.Abs(t.X - rt.X) <= 85 && Math.Abs(t.Y - rt.Y) < 4200) ||
                      (Math.Abs(t.Y - rt.Y) <= 85 && Math.Abs(t.X - rt.X) < 4200)));
 
-                if (hasNearbyArea)
-                {
-                    expCandidates.Add(rt);
-                }
-                else if (!planCoords.ContainsKey(rt.Text))
-                {
-                    planCoords[rt.Text] = rt;
-                }
+                if (hasNearbyArea) expCandidates.Add(rt);
+                else if (!planCoords.ContainsKey(rt.Text)) planCoords[rt.Text] = rt;
             }
 
             double minX = planCoords.Values.Any() ? planCoords.Values.Min(p => p.X) : 0;
@@ -207,6 +277,7 @@ namespace HvacAutoCalculator.CADExtractor
             if (Math.Abs(maxY - minY) < 1) maxY = minY + 1000;
 
             var rooms = new List<Room>();
+            var coordRooms = new List<Room>();
             var seen = new HashSet<string>();
             int orderIdx = 0;
 
@@ -253,9 +324,11 @@ namespace HvacAutoCalculator.CADExtractor
                 double boxX = 4 + (orderIdx % 8) * 11.5;
                 double boxY = 10 + (orderIdx / 8) * 14.0;
                 string source = $"Экспликация PDF (Кат. {fireCat})";
+                bool hasCoord = false;
 
                 if (planCoords.TryGetValue(numTok.Text, out var pt))
                 {
+                    hasCoord = true;
                     cadX = pt.X;
                     cadY = pt.Y;
                     boxX = Math.Clamp(((pt.X - minX) / (maxX - minX)) * 100, 2, 92);
@@ -264,7 +337,7 @@ namespace HvacAutoCalculator.CADExtractor
                 }
                 orderIdx++;
 
-                rooms.Add(new Room
+                var room = new Room
                 {
                     RoomId = Guid.NewGuid(),
                     CadId = $"EXP-{orderIdx}",
@@ -280,10 +353,236 @@ namespace HvacAutoCalculator.CADExtractor
                     BoxWidth = areaVal > 100 ? 11.0 : 7.5,
                     BoxHeight = areaVal > 100 ? 8.5 : 6.0,
                     DetectionSource = source
-                });
+                };
+                rooms.Add(room);
+                if (hasCoord) coordRooms.Add(room);
+            }
+
+            // 6. Привязка кластеров OCG-слоев и примечаний к помещениям с координатами
+            if (coordRooms.Count > 0)
+            {
+                AssignUniqueClusters(clustered["sanitary"], coordRooms, r => r.PlanSanitaryClusters++);
+                AssignUniqueClusters(clustered["furniture"], coordRooms, r => r.PlanFurnitureClusters++);
+                AssignUniqueClusters(clustered["parking"], coordRooms, r => r.PlanParkingClusters++);
+                AssignUniqueClusters(clustered["equipment"], coordRooms, r => r.PlanEquipmentClusters++);
+
+                foreach (var r in coordRooms)
+                {
+                    double maxR = CalcSearchRadius(r);
+                    double r2 = maxR * maxR;
+                    r.PlanWindowCount = clustered["windows"].Count(c => Math.Pow(c.Cx - r.CadX, 2) + Math.Pow(c.Cy - r.CadY, 2) <= r2);
+                    r.PlanDoorCount = clustered["doors"].Count(c => Math.Pow(c.Cx - r.CadX, 2) + Math.Pow(c.Cy - r.CadY, 2) <= r2);
+
+                    var notes = tokens
+                        .Where(t => !RoomPattern.IsMatch(t.Text) && !AreaRegex.IsMatch(t.Text) &&
+                                    !FireCatRegex.IsMatch(t.Text) && t.Text.Length >= 2 &&
+                                    !Regex.IsMatch(t.Text, @"^\d+$") &&
+                                    (Math.Pow(t.X - r.CadX, 2) + Math.Pow(t.Y - r.CadY, 2) <= r2))
+                        .Select(t => t.Text)
+                        .Distinct()
+                        .Take(10);
+                    r.PlanNearbyNotes = string.Join(" | ", notes);
+                }
             }
 
             return Task.FromResult<IEnumerable<Room>>(rooms.OrderBy(r => r.Number));
+        }
+
+        private static double CalcSearchRadius(Room r)
+        {
+            double baseR = Math.Max(480.0, Math.Sqrt(Math.Max(1.0, r.Area)) * 210.0);
+            string lower = (r.RawName ?? string.Empty).ToLowerInvariant();
+            bool isLarge = r.Area > 150.0 || lower.Contains("автостоянк") || lower.Contains("паркинг") || lower.Contains("рампа");
+            return isLarge ? Math.Min(8500.0, Math.Max(baseR, 2500.0)) : Math.Min(2400.0, baseR);
+        }
+
+        private static void AssignUniqueClusters(List<LayerCluster> clusters, List<Room> coordRooms, Action<Room> increment)
+        {
+            foreach (var c in clusters)
+            {
+                Room? best = null;
+                double bestD2 = double.MaxValue;
+                foreach (var r in coordRooms)
+                {
+                    double maxR = CalcSearchRadius(r);
+                    double dx = c.Cx - r.CadX;
+                    double dy = c.Cy - r.CadY;
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 <= maxR * maxR && d2 < bestD2)
+                    {
+                        bestD2 = d2;
+                        best = r;
+                    }
+                }
+                if (best != null) increment(best);
+            }
+        }
+
+        private static List<LayerCluster> ClusterPoints(List<(double X, double Y)> pts, double radius)
+        {
+            var clusters = new List<LayerCluster>();
+            if (pts.Count == 0) return clusters;
+            double r2 = radius * radius;
+            foreach (var (px, py) in pts)
+            {
+                LayerCluster? matched = null;
+                for (int i = clusters.Count - 1; i >= 0; i--)
+                {
+                    var c = clusters[i];
+                    double dx = c.Cx - px;
+                    double dy = c.Cy - py;
+                    if (dx * dx + dy * dy <= r2)
+                    {
+                        matched = c;
+                        break;
+                    }
+                }
+                if (matched != null)
+                {
+                    int n = matched.Count + 1;
+                    matched.Cx = (matched.Cx * matched.Count + px) / n;
+                    matched.Cy = (matched.Cy * matched.Count + py) / n;
+                    matched.Count = n;
+                }
+                else
+                {
+                    clusters.Add(new LayerCluster { Cx = px, Cy = py, Count = 1 });
+                }
+            }
+            return clusters;
+        }
+
+        private static void ExtractOcgLayerPoints(string streamText, Dictionary<string, string> ocTagToCategory, Dictionary<string, List<(double X, double Y)>> layerPoints)
+        {
+            var ctmStack = new Stack<double[]>();
+            ctmStack.Push(new[] { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 });
+            var ocStack = new Stack<string?>();
+            var bmcStack = new Stack<bool>();
+            var numBuf = new List<double>();
+            string? prevName = null;
+            string? prevPrevName = null;
+
+            foreach (Match tm in PdfTokenRegex.Matches(streamText))
+            {
+                if (tm.Groups[1].Success)
+                {
+                    prevPrevName = prevName;
+                    prevName = tm.Groups[1].Value;
+                    numBuf.Clear();
+                }
+                else if (tm.Groups[2].Success)
+                {
+                    numBuf.Add(ParseDouble(tm.Groups[2].Value, 0));
+                    if (numBuf.Count > 8) numBuf.RemoveAt(0);
+                }
+                else if (tm.Groups[3].Success)
+                {
+                    string op = tm.Groups[3].Value;
+                    if (op == "q")
+                    {
+                        ctmStack.Push((double[])ctmStack.Peek().Clone());
+                    }
+                    else if (op == "Q")
+                    {
+                        if (ctmStack.Count > 1) ctmStack.Pop();
+                    }
+                    else if (op == "cm" && numBuf.Count >= 6)
+                    {
+                        int c = numBuf.Count;
+                        double[] mat = { numBuf[c - 6], numBuf[c - 5], numBuf[c - 4], numBuf[c - 3], numBuf[c - 2], numBuf[c - 1] };
+                        bool isRootDownscale = ctmStack.Count == 1 && Math.Abs(mat[0]) < 0.5 && Math.Abs(mat[3]) < 0.5 && mat[4] == 0 && mat[5] == 0;
+                        if (!isRootDownscale)
+                        {
+                            var top = ctmStack.Pop();
+                            ctmStack.Push(MulMat(top, mat));
+                        }
+                    }
+                    else if (op == "BDC")
+                    {
+                        bool isOc = prevPrevName == "OC";
+                        bmcStack.Push(isOc);
+                        if (isOc && prevName != null)
+                        {
+                            ocStack.Push(ocTagToCategory.TryGetValue(prevName, out var cat) ? cat : null);
+                        }
+                        prevName = null;
+                        prevPrevName = null;
+                    }
+                    else if (op == "BMC")
+                    {
+                        bmcStack.Push(false);
+                        prevName = null;
+                        prevPrevName = null;
+                    }
+                    else if (op == "EMC")
+                    {
+                        if (bmcStack.Count > 0 && bmcStack.Pop() && ocStack.Count > 0) ocStack.Pop();
+                    }
+                    else if ((op == "m" || op == "l") && numBuf.Count >= 2 && ocStack.Count > 0)
+                    {
+                        string? cat = ocStack.Peek();
+                        if (cat != null && layerPoints.TryGetValue(cat, out var list))
+                        {
+                            var m = ctmStack.Peek();
+                            double lx = numBuf[numBuf.Count - 2];
+                            double ly = numBuf[numBuf.Count - 1];
+                            double gx = m[0] * lx + m[2] * ly + m[4];
+                            double gy = m[1] * lx + m[3] * ly + m[5];
+                            if (!double.IsNaN(gx) && !double.IsInfinity(gx) && !double.IsNaN(gy) && !double.IsInfinity(gy))
+                                list.Add((gx, gy));
+                        }
+                    }
+                    else if (op == "re" && numBuf.Count >= 4 && ocStack.Count > 0)
+                    {
+                        string? cat = ocStack.Peek();
+                        if (cat != null && layerPoints.TryGetValue(cat, out var list))
+                        {
+                            int c = numBuf.Count;
+                            double lx = numBuf[c - 4] + numBuf[c - 2] * 0.5;
+                            double ly = numBuf[c - 3] + numBuf[c - 1] * 0.5;
+                            var m = ctmStack.Peek();
+                            double gx = m[0] * lx + m[2] * ly + m[4];
+                            double gy = m[1] * lx + m[3] * ly + m[5];
+                            if (!double.IsNaN(gx) && !double.IsInfinity(gx) && !double.IsNaN(gy) && !double.IsInfinity(gy))
+                                list.Add((gx, gy));
+                        }
+                    }
+                    numBuf.Clear();
+                }
+            }
+        }
+
+        private static double[] MulMat(double[] m1, double[] m2) => new[]
+        {
+            m1[0] * m2[0] + m1[2] * m2[1],
+            m1[1] * m2[0] + m1[3] * m2[1],
+            m1[0] * m2[2] + m1[2] * m2[3],
+            m1[1] * m2[2] + m1[3] * m2[3],
+            m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+            m1[1] * m2[4] + m1[3] * m2[5] + m1[5]
+        };
+
+        private static string? ClassifyOcgLayer(string layerName)
+        {
+            string l = layerName.ToLowerInvariant();
+            if (l.Contains("сантех")) return "sanitary";
+            if (l.Contains("мебел") || l.Contains("шкаф")) return "furniture";
+            if (l.Contains("парков")) return "parking";
+            if (l.Contains("окн") || l.Contains("витраж")) return "windows";
+            if (l.Contains("двер")) return "doors";
+            if (l.Contains("электр") || l.Contains("оборуд")) return "equipment";
+            return null;
+        }
+
+        private static string DecodeUtf16Hex(string hex)
+        {
+            int offset = hex.StartsWith("FEFF", StringComparison.OrdinalIgnoreCase) ? 4 : 0;
+            var sb = new StringBuilder();
+            for (int i = offset; i + 4 <= hex.Length; i += 4)
+            {
+                sb.Append((char)Convert.ToInt32(hex.Substring(i, 4), 16));
+            }
+            return sb.ToString();
         }
 
         private static string DecodeCidHex(string hex, Dictionary<int, char> cmap)

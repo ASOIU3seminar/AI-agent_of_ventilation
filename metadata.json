@@ -1,0 +1,5 @@
+{
+  "name": "AI Agent of Ventilation",
+  "description": "ИИ-агент для расчета нормативного воздухообмена (СП 60.13330), сметы ОВиК и ведомости ХОВС по ГОСТ 21.602",
+  "requestFramePermissions": []
+}

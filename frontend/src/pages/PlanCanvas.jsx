@@ -598,7 +598,7 @@ export function PlanCanvas({
               <div>V: <strong className="text-sky-300">{hoveredRoom.volume} м³</strong></div>
             </div>
             <div className="pt-1 text-[11px] font-bold text-sky-300 border-t border-[#1e3a5f]/60">
-              Приток: {hoveredRoom.requiredSupplyAir} м³/ч | Вытяжка: {hoveredRoom.requiredExhaustAir} м³/ч (ΔL: {hoveredRoom.balance})
+              Приток: {hoveredRoom.requiredSupplyAir} м³/ч (K={hoveredRoom.supplyExchangeRate}) | Вытяжка: {hoveredRoom.requiredExhaustAir} м³/ч (K={hoveredRoom.exhaustExchangeRate})
             </div>
             <div className="text-[10px] text-slate-400">
               {hoveredRoom.normCode} — {hoveredRoom.normCitation}

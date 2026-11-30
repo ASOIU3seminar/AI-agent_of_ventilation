@@ -30,6 +30,11 @@ namespace HvacAutoCalculator.Domain.Models
         public int ShowerCount { get; set; }
         public int SinkCount { get; set; }
 
+        // Теплоизбытки и дополнительные условия (Серверные, ГРЩ, ИТП)
+        public double HeatGainKw { get; set; }
+        public double DeltaT { get; set; } = 8.0;
+        public bool HasLocalCooling { get; set; }
+
         public string NormCode { get; set; } = "СП 60.13330.2020";
         public string NormCitation { get; set; } = "Кратность по справочнику";
         public string CalculationMethod { get; set; } = "По кратности";
@@ -40,6 +45,8 @@ namespace HvacAutoCalculator.Domain.Models
 
         public double RequiredSupplyAir { get; set; }
         public double RequiredExhaustAir { get; set; }
+        public double SupplyExchangeRate => Volume > 0 ? Math.Round(RequiredSupplyAir / Volume, 2) : 0;
+        public double ExhaustExchangeRate => Volume > 0 ? Math.Round(RequiredExhaustAir / Volume, 2) : 0;
         public double Balance => Math.Round(RequiredSupplyAir - RequiredExhaustAir, 0);
 
         public double CadX { get; set; }
@@ -49,5 +56,18 @@ namespace HvacAutoCalculator.Domain.Models
         public double BoxWidth { get; set; } = 8.0;
         public double BoxHeight { get; set; } = 6.5;
         public string DetectionSource { get; set; } = "Экспликация PDF";
+
+        // Векторные OCG-слои чертежа и заключение локальной LLM
+        public int PlanSanitaryClusters { get; set; }
+        public int PlanFurnitureClusters { get; set; }
+        public int PlanParkingClusters { get; set; }
+        public int PlanWindowCount { get; set; }
+        public int PlanDoorCount { get; set; }
+        public int PlanEquipmentClusters { get; set; }
+        public string PlanNearbyNotes { get; set; } = string.Empty;
+
+        public bool LlmAnalyzed { get; set; }
+        public string LlmModel { get; set; } = string.Empty;
+        public string LlmReasoning { get; set; } = string.Empty;
     }
 }

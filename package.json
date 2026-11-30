@@ -1,0 +1,13 @@
+{
+  "name": "hvac-auto-calculator",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=hvac-frontend",
+    "build": "npm run build --workspace=hvac-frontend",
+    "preview": "npm run preview --workspace=hvac-frontend",
+    "lint": "npm run lint --workspace=hvac-frontend"
+  }
+}

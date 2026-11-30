@@ -58,7 +58,7 @@ export function MapPage({
         {/* Боковой инспектор комнаты (25% = 3 колонки) */}
         <RoomInspector
           selectedRoom={selectedRoom}
-          onUpdateRoom={onUpdateRoom}
+          onUpdateRoom={(field, value) => selectedRoom && onUpdateRoom(selectedRoom.roomId, field, value)}
           onAiValidate={onAiValidate}
           onGoToEstimate={onGoToEstimate}
           grandTotal={grandTotal}
