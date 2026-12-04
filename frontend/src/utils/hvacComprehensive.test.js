@@ -246,6 +246,39 @@ test('Основной расчет автостоянки по CO: 40 м/м, LC
   assert.equal(r.systemTag, 'П-Паркинг / В-Паркинг');
 });
 
+test('Хранение автомобилей: 74 м/м из названия определяют паркинг и основной расчет', () => {
+  const r = evaluateRoomNorms({ rawName: 'Помещение хранения автомобилей на 74 м/м', area: 2815.8 }, 3.6);
+  assert.equal(r.categoryId, 'parking');
+  assert.equal(r.parkingSpaces, 74);
+  assert.equal(r.requiredExhaustAir, 11100);
+  assert.equal(r.requiredSupplyAir, 9250);
+  assert.ok(r.normCode.includes('СП 113.13330'));
+});
+
+test('Количество машиномест из названия применяется ко всем зонам хранения автомобилей', () => {
+  for (const [spaces, area, supply, exhaust] of [
+    [24, 900, 3000, 3600],
+    [57, 1800, 7125, 8550]
+  ]) {
+    const r = evaluateRoomNorms({ rawName: `Помещение хранения автомобилей на ${spaces} м/м`, area }, 3.6);
+    assert.equal(r.categoryId, 'parking');
+    assert.equal(r.parkingSpaces, spaces);
+    assert.equal(r.requiredSupplyAir, supply);
+    assert.equal(r.requiredExhaustAir, exhaust);
+  }
+});
+
+test('Явно заданное число машиномест имеет приоритет над числом в названии', () => {
+  const r = evaluateRoomNorms({
+    rawName: 'Помещение хранения автомобилей на 74 м/м',
+    area: 2815.8,
+    parkingSpaces: 60
+  }, 3.6);
+  assert.equal(r.parkingSpaces, 60);
+  assert.equal(r.requiredExhaustAir, 9000);
+  assert.equal(r.requiredSupplyAir, 7500);
+});
+
 test('Сравнительный расчет по числу машиномест: 40 м/м × 150 = 6000, приток = вытяжка / 1.2', () => {
   const r = evaluateRoomNorms(
     { rawName: 'Подземная автостоянка', area: 800, parkingCalcMode: 'spaces', parkingSpaces: 40 },

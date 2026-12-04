@@ -189,6 +189,10 @@ export function detectRoomCategoryId(room) {
   if (lower.includes('кухн') || lower.includes('столов') || lower.includes('буфет') || lower.includes('приема пищи') || lower.includes('горяч')) {
     return 'kitchen';
   }
+  // Узкое правило до общего «хранения»: это паркинг, а не склад.
+  if (/хранени[а-яё]*\s+автомобил/i.test(lower)) {
+    return 'parking';
+  }
   if (lower.includes('кладов') || lower.includes('склад') || lower.includes('хранен') || lower.includes('архив') || lower.includes('инвентар')) {
     return 'storage';
   }

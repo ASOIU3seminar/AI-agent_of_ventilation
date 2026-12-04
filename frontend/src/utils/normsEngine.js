@@ -89,7 +89,14 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   const includeSinkExhaust = rawRoom.includeSinkExhaust !== undefined ? !!rawRoom.includeSinkExhaust : false;
 
   const parkingCalcMode = rawRoom.parkingCalcMode || 'co'; // 'co' | 'spaces' | 'k3' | 'k5'
-  const parkingSpaces = rawRoom.parkingSpaces !== undefined ? Math.max(0, Math.round(Number(rawRoom.parkingSpaces) || 0)) : Math.max(1, Math.round(area / 28));
+  const parkingSpacesMatch = catId === 'parking'
+    ? lower.match(/(\d{1,4})\s*(?:м\/м|маш\.?мест|машиномест)/i)
+    : null;
+  const parkingSpaces = rawRoom.parkingSpaces !== undefined
+    ? Math.max(0, Math.round(Number(rawRoom.parkingSpaces) || 0))
+    : parkingSpacesMatch
+      ? Math.max(1, parseInt(parkingSpacesMatch[1], 10))
+      : Math.max(1, Math.round(area / 28));
   const parkingCo = calculateParkingCo(rawRoom, parkingSpaces);
   const isEnclosedRamp = rawRoom.isEnclosedRamp !== undefined ? !!rawRoom.isEnclosedRamp : true;
 
