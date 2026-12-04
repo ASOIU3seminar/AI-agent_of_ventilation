@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, CheckCheck, Hash } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, CheckCheck, Hash, Maximize2, Minimize2 } from 'lucide-react';
 import { ROOM_CATEGORIES, detectRoomCategoryId } from '../constants/categories.js';
 import { CategoryLegend } from './CategoryLegend.jsx';
 import { PlanCanvas } from './PlanCanvas.jsx';
@@ -18,7 +18,9 @@ export function MapPage({
   onAiValidate,
   onGoToEstimate,
   grandTotal,
-  onLoadDemoRooms
+  onLoadDemoRooms,
+  dedicated = false,
+  onToggleDedicatedPlan
 }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -74,9 +76,15 @@ export function MapPage({
   };
 
   return (
-    <div className="p-6 grid grid-cols-12 gap-5 flex-1 min-h-0">
+    <div className={`${dedicated
+      ? 'p-4 flex flex-col md:flex-row overflow-auto md:overflow-hidden'
+      : 'p-6 grid grid-cols-12'} gap-5 flex-1 min-h-0`}>
       {/* 2D-ЧЕРТЕЖ НА БЕЛОМ ЛИСТЕ */}
-      <div className="col-span-12 lg:col-span-8 rounded-xl bg-white border border-slate-200 flex flex-col overflow-hidden relative min-h-[600px]">
+      <div className={`rounded-xl bg-white border border-slate-200 flex flex-col overflow-hidden relative ${
+        dedicated
+          ? 'w-full md:w-auto md:flex-1 min-w-0 h-[55vh] md:h-full min-h-[360px]'
+          : 'col-span-12 lg:col-span-8 min-h-[600px]'
+      }`}>
         {/* Верхняя панель управления картой */}
         <div className="z-20 bg-[#F8FAFC] border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-3 min-w-0">
@@ -103,6 +111,18 @@ export function MapPage({
               >
                 <CheckCheck className="w-3.5 h-3.5 text-emerald-700" />
                 Подтвердить все
+              </button>
+            )}
+            {onToggleDedicatedPlan && (
+              <button
+                type="button"
+                onClick={onToggleDedicatedPlan}
+                className="px-2.5 py-1.5 rounded-md bg-white hover:bg-sky-50 text-sky-800 border border-slate-200 hover:border-sky-300 text-[11px] font-semibold flex items-center gap-1.5 transition-colors mr-1"
+                title={dedicated ? 'Вернуться к обзору и расчётам' : 'Открыть план на отдельной большой странице'}
+                aria-label={dedicated ? 'Вернуться к обзору' : 'Открыть большой план'}
+              >
+                {dedicated ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                {dedicated ? 'Обзор' : 'Большой план'}
               </button>
             )}
             {rooms.length > 0 && (
@@ -156,7 +176,7 @@ export function MapPage({
         </div>
 
         {/* Фильтр категорий помещений */}
-        {rooms.length > 0 && (
+        {rooms.length > 0 && !dedicated && (
           <CategoryLegend
             activeCategories={activeCategories}
             totalRoomsCount={rooms.length}
@@ -194,6 +214,7 @@ export function MapPage({
         onAiValidate={onAiValidate}
         onGoToEstimate={onGoToEstimate}
         grandTotal={grandTotal}
+        dedicated={dedicated}
       />
     </div>
   );

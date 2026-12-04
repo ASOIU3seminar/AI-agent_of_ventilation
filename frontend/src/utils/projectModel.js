@@ -109,7 +109,7 @@ export function addPdfFloor(project, { floorInfo, fileName, pdfBase64, rooms }) 
 
   const fallbackHeight = Number(floorInfo?.height) || 3.6;
   const fallbackElevation = Number.isFinite(floorInfo?.elevation) ? floorInfo.elevation : 0;
-  const plan = { fileName, pdfBase64, pageNumber: 1 };
+  const plan = { fileName, pdfBase64, pageNumber: 1, markersVersion: 3 };
 
   if (target) {
     target = {

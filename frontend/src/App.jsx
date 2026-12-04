@@ -34,6 +34,7 @@ import {
 } from './utils/historyStore.js';
 import {
   arrayBufferToBase64,
+  base64ToUint8Array,
   listProjects,
   getLastProject,
   getProject,
@@ -110,6 +111,24 @@ export function App() {
     });
     return () => { active = false; };
   }, [refreshProjects]);
+
+  useEffect(() => {
+    const floor = activeFloor;
+    if (!storageReady || !floor?.plan?.pdfBase64 || floor.plan.markersVersion === 3 || !floor.rooms?.length) return undefined;
+    let cancelled = false;
+    extractRoomMarkersFromPdfBuffer(base64ToUint8Array(floor.plan.pdfBase64).buffer, floor.rooms, floor.plan.pageNumber || 1)
+      .then(markedRooms => {
+        if (cancelled) return;
+        setProject(prev => ({
+          ...prev,
+          floors: prev.floors.map(item => item.id === floor.id
+            ? { ...item, rooms: markedRooms, plan: { ...item.plan, markersVersion: 3 } }
+            : item)
+        }));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [storageReady, activeFloor?.id, activeFloor?.plan?.fileName]);
 
   useEffect(() => {
     if (!storageReady || !hasProjectContent(project)) return undefined;
@@ -465,26 +484,28 @@ export function App() {
   const totalVol = rooms.reduce((sum, room) => sum + room.volume, 0).toFixed(1);
 
   return (
-    <div className="min-h-screen flex w-full bg-white text-slate-900">
-      <Sidebar
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-        activeTab={activeTab}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          if (tab === 'history') setHighlightedNormCode('');
-        }}
-        roomsCount={rooms.length}
-        verifiedCount={verifiedCount}
-        flaggedCount={flaggedCount}
-        floorsCount={floors.length}
-        systemsCount={estimate.systems.length}
-        projectsCount={projects.length}
-        activeFloor={activeFloor}
-        currentNetHeight={currentNetHeight}
-      />
+    <div className={`${activeTab === 'plan' ? 'h-screen overflow-hidden' : 'min-h-screen'} flex w-full bg-white text-slate-900`}>
+      {activeTab !== 'plan' && (
+        <Sidebar
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            setActiveTab(tab);
+            if (tab === 'history') setHighlightedNormCode('');
+          }}
+          roomsCount={rooms.length}
+          verifiedCount={verifiedCount}
+          flaggedCount={flaggedCount}
+          floorsCount={floors.length}
+          systemsCount={estimate.systems.length}
+          projectsCount={projects.length}
+          activeFloor={activeFloor}
+          currentNetHeight={currentNetHeight}
+        />
+      )}
 
-      <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
+      <main className={`flex-1 flex flex-col min-w-0 bg-white ${activeTab === 'plan' ? 'h-screen overflow-hidden' : 'overflow-y-auto'}`}>
         <OfflineIndicator />
         <Header
           activeFloorId={activeFloorId}
@@ -505,19 +526,21 @@ export function App() {
           projectSaveState={projectSaveState}
         />
         <AlertBanner error={error} successMsg={successMsg} />
-        <KpiCards
-          roomsCount={rooms.length}
-          verifiedCount={verifiedCount}
-          flaggedCount={flaggedCount}
-          currentNetHeight={currentNetHeight}
-          totalArea={totalArea}
-          totalVol={totalVol}
-          totalSupply={floorAudit.generalSupply}
-          totalExhaust={floorAudit.generalExhaust}
-          grandTotal={estimate.grandTotal}
-        />
+        {activeTab !== 'plan' && (
+          <KpiCards
+            roomsCount={rooms.length}
+            verifiedCount={verifiedCount}
+            flaggedCount={flaggedCount}
+            currentNetHeight={currentNetHeight}
+            totalArea={totalArea}
+            totalVol={totalVol}
+            totalSupply={floorAudit.generalSupply}
+            totalExhaust={floorAudit.generalExhaust}
+            grandTotal={estimate.grandTotal}
+          />
+        )}
 
-        {activeTab === 'map' && (
+        {(activeTab === 'map' || activeTab === 'plan') && (
           <MapPage
             rooms={rooms}
             selectedId={selectedId}
@@ -532,6 +555,8 @@ export function App() {
             onGoToEstimate={() => setActiveTab('estimate')}
             grandTotal={estimate.grandTotal}
             onLoadDemoRooms={handleLoadDemoRooms}
+            dedicated={activeTab === 'plan'}
+            onToggleDedicatedPlan={() => setActiveTab(activeTab === 'plan' ? 'map' : 'plan')}
           />
         )}
         {activeTab === 'floors' && (

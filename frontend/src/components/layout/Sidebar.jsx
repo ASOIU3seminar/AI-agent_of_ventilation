@@ -8,7 +8,8 @@ import {
   BookOpenCheck,
   ChevronLeft,
   ChevronRight,
-  ShieldCheck
+  ShieldCheck,
+  Maximize2
 } from 'lucide-react';
 import { PWAInstallButton } from '../common/PWAInstallButton.jsx';
 
@@ -32,6 +33,13 @@ export function Sidebar({
       label: '2D-План и проверка',
       title: '2D-План и проверка расчетов ИИ',
       icon: MapIcon,
+      meta: `${roomsCount}`
+    },
+    {
+      id: 'plan',
+      label: 'Большой план',
+      title: 'Отдельная страница архитектурного плана с маркерами и расчётами',
+      icon: Maximize2,
       meta: `${roomsCount}`
     },
     {

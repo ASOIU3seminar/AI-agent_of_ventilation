@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import { base64ToUint8Array } from './projectStore.js';
+import { getExplicationTableRegions, isInsideExplicationTable } from './markerGeometry.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -35,9 +36,13 @@ export async function extractRoomMarkersFromPdfBuffer(arrayBuffer, rooms, pageNu
         };
       });
 
+    const explicationRegions = getExplicationTableRegions(items, viewport);
     const candidatesByRoom = rooms.map(room => ({
       room,
-      candidates: items.filter(item => item.normalized === normalizeRoomNumber(room.number))
+      candidates: items.filter(item => (
+        item.normalized === normalizeRoomNumber(room.number)
+        && !isInsideExplicationTable(item, explicationRegions)
+      ))
     }));
 
     // В экспликации номера обычно образуют ровную колонку. Если для номера есть
@@ -71,7 +76,12 @@ export async function extractRoomMarkersFromPdfBuffer(arrayBuffer, rooms, pageNu
       });
     }
 
-    return rooms.map(room => ({ ...room, ...(markers.get(room.roomId) || {}) }));
+    return rooms.map(room => {
+      const marker = markers.get(room.roomId);
+      if (marker) return { ...room, ...marker };
+      const { planX, planY, markerWidth, markerHeight, ...withoutMarker } = room;
+      return withoutMarker;
+    });
   } finally {
     await document.destroy();
   }

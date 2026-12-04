@@ -23,7 +23,8 @@ export function RoomInspector({
   onOpenNormative,
   onAiValidate,
   onGoToEstimate,
-  grandTotal
+  grandTotal,
+  dedicated = false
 }) {
   const [showOverridePanel, setShowOverridePanel] = useState(false);
 
@@ -56,7 +57,11 @@ export function RoomInspector({
   const AuditIcon = auditStyle.icon;
 
   return (
-    <div className="col-span-12 lg:col-span-4 rounded-xl bg-white border border-slate-200 flex flex-col justify-between overflow-y-auto max-h-[760px]">
+    <div className={`rounded-xl bg-white border border-slate-200 flex flex-col justify-between overflow-y-auto ${
+      dedicated
+        ? 'w-full md:w-80 lg:w-96 md:h-full shrink-0'
+        : 'col-span-12 lg:col-span-4 max-h-[760px]'
+    }`}>
       {selectedRoom ? (
         <div className="p-5 space-y-4">
           {/* Заголовок проверяемого помещения */}
