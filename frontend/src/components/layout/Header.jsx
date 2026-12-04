@@ -26,14 +26,28 @@ export function Header({
   llmStatus,
   onUpdateLlmConfig,
   onCheckLlm,
-  onAnalyzeWithLlm
+  onAnalyzeWithLlm,
+  projectName,
+  projectSaveState
 }) {
   const [showLlmSettings, setShowLlmSettings] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
 
   const isConnected = llmStatus?.connected;
   const isAnalyzing = llmStatus?.analyzing;
   const isChecking = llmStatus?.checking;
   const availableModels = llmStatus?.models || [];
+
+  const handleFileInput = async (event) => {
+    if (!event.target.files?.length) return;
+    setIsUploading(true);
+    try {
+      await onPdfSelect(event);
+    } finally {
+      event.target.value = '';
+      setIsUploading(false);
+    }
+  };
 
   return (
     <header className="px-6 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 relative">
@@ -42,7 +56,7 @@ export function Header({
           Проверка расчетов ИИ-агента вентиляции
         </h1>
         <p className="text-xs text-slate-500 mt-0.5 truncate">
-          Этаж Δh = <span className="font-mono tabular-nums text-slate-700">{currentNetHeight} м</span> · Сверка выводов Ollama и OCG-слоев PDF с нормами СП и ГОСТ
+          <span className="font-semibold text-slate-700">{projectName || 'Новый проект'}</span> · Этаж Δh = <span className="font-mono tabular-nums text-slate-700">{currentNetHeight} м</span> · {projectSaveState === 'saving' ? 'Сохранение…' : projectSaveState === 'saved' ? 'Сохранено локально' : 'Локальное хранение'}
         </p>
       </div>
 
@@ -125,15 +139,10 @@ export function Header({
                 )}
               </div>
 
-              <label className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={Boolean(llmConfig?.autoAnalyzeOnUpload)}
-                  onChange={(e) => onUpdateLlmConfig({ autoAnalyzeOnUpload: e.target.checked })}
-                  className="rounded accent-[#0F4C81]"
-                />
-                <span>Автоматически запускать ИИ-агент при загрузке PDF</span>
-              </label>
+              <div className="flex items-center gap-2 text-[11px] text-slate-700">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Автоанализ после загрузки включён. Сначала выполняется расчёт по СП, затем — локальная Ollama, если она доступна.</span>
+              </div>
 
               <div className={`p-2.5 rounded-lg text-[11px] border ${
                 isConnected
@@ -206,10 +215,10 @@ export function Header({
         )}
 
         {/* Загрузка PDF */}
-        <label className="cursor-pointer px-3 py-1.5 rounded-lg font-semibold text-xs bg-white hover:bg-sky-50/50 text-slate-800 border border-slate-300 flex items-center gap-1.5 transition-colors">
-          <UploadCloud className="w-3.5 h-3.5 text-sky-600" />
-          <span className="max-w-[140px] truncate">{cadFile ? cadFile.name : 'Загрузить PDF-план'}</span>
-          <input type="file" accept=".pdf" onChange={onPdfSelect} className="hidden" />
+        <label className={`px-3 py-1.5 rounded-lg font-semibold text-xs bg-white text-slate-800 border border-slate-300 flex items-center gap-1.5 transition-colors ${isUploading ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:bg-sky-50/50'}`}>
+          {isUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" /> : <UploadCloud className="w-3.5 h-3.5 text-sky-600" />}
+          <span className="max-w-[140px] truncate">{isUploading ? 'Анализ PDF…' : (cadFile ? cadFile.name : 'Загрузить PDF-планы')}</span>
+          <input type="file" accept=".pdf" multiple disabled={isUploading} onChange={handleFileInput} className="hidden" />
         </label>
 
         {/* Выгрузка Excel */}

@@ -5,60 +5,28 @@ import {
   Search,
   Trash2,
   FileText,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
   Upload,
   Plus,
   X,
-  ChevronDown,
-  ChevronUp,
   ShieldCheck,
   ExternalLink
 } from 'lucide-react';
 import { NORMATIVE_DOCUMENTS, NORMATIVE_TYPES } from '../constants/normativesLibrary.js';
-import { filterHistory } from '../utils/historyStore.js';
-
-const HISTORY_TYPE_LABELS = {
-  all: 'Все события',
-  pdf_upload: 'Загрузка PDF',
-  llm_analysis: 'Запрос к ИИ (LLM)',
-  verification: 'Проверка человеком',
-  demo_load: 'Демо-план',
-  balance: 'Балансировка МОП',
-  export: 'Экспорт ХОВС'
-};
-
-function formatDateTime(iso) {
-  try {
-    return new Date(iso).toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch {
-    return iso || '';
-  }
-}
+import { ProjectsPanel } from './ProjectsPanel.jsx';
 
 export function HistoryAndNormsPage({
   initialSection = 'history',
   highlightedNormCode = '',
-  historyEntries = [],
+  projects = [],
+  currentProjectId,
+  onOpenProject,
+  onDeleteProject,
+  onNewProject,
   customNormatives = [],
-  onDeleteHistoryEntry,
-  onClearHistory,
   onSaveCustomNormative,
   onDeleteCustomNormative
 }) {
   const [section, setSection] = useState(initialSection);
-
-  // Состояние вкладки "История запросов"
-  const [historyQuery, setHistoryQuery] = useState('');
-  const [historyType, setHistoryType] = useState('all');
-  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
 
   // Состояние вкладки "Документы ГОСТ и СП"
   const [normQuery, setNormQuery] = useState(highlightedNormCode || '');
@@ -79,11 +47,6 @@ export function HistoryAndNormsPage({
       setNormTypeFilter('Все');
     }
   }, [highlightedNormCode]);
-
-  const filteredHistory = useMemo(
-    () => filterHistory(historyEntries, { query: historyQuery, type: historyType }),
-    [historyEntries, historyQuery, historyType]
-  );
 
   const allNormatives = useMemo(
     () => [...customNormatives, ...NORMATIVE_DOCUMENTS],
@@ -154,10 +117,10 @@ export function HistoryAndNormsPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">
-            История запросов ИИ и база нормативов ГОСТ и СП
+            Проекты и база нормативов ГОСТ и СП
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Журнал всех обращений к ИИ-агенту и официальные выдержки нормативных документов для независимой проверки расчетов
+            Восстановление архитектурных планов и расчётов по проектам, а также выдержки нормативных документов для инженерной проверки
           </p>
         </div>
 
@@ -172,7 +135,7 @@ export function HistoryAndNormsPage({
             }`}
           >
             <History className={`w-3.5 h-3.5 ${section === 'history' ? 'text-sky-600' : ''}`} />
-            История запросов ({historyEntries.length})
+            Проекты ({projects.length})
           </button>
           <button
             type="button"
@@ -189,149 +152,15 @@ export function HistoryAndNormsPage({
         </div>
       </div>
 
-      {/* РАЗДЕЛ 1: ИСТОРИЯ ЗАПРОСОВ */}
+      {/* РАЗДЕЛ 1: ВОССТАНАВЛИВАЕМЫЕ ПРОЕКТЫ */}
       {section === 'history' && (
-        <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={historyQuery}
-                  onChange={(e) => setHistoryQuery(e.target.value)}
-                  placeholder="Поиск по файлу, модели, этажу или описанию..."
-                  className="w-full bg-white border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#0F4C81]"
-                />
-              </div>
-
-              <select
-                value={historyType}
-                onChange={(e) => setHistoryType(e.target.value)}
-                aria-label="Фильтр типа событий"
-                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-[#0F4C81]"
-              >
-                {Object.entries(HISTORY_TYPE_LABELS).map(([key, label]) => (
-                  <option key={key} value={key}>{label}</option>
-                ))}
-              </select>
-            </div>
-
-            {historyEntries.length > 0 && (
-              <button
-                type="button"
-                onClick={onClearHistory}
-                className="px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 text-slate-600 hover:text-red-700 border border-slate-300 hover:border-red-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Очистить журнал
-              </button>
-            )}
-          </div>
-
-          {filteredHistory.length === 0 ? (
-            <div className="p-12 text-center">
-              <p className="text-sm font-semibold text-slate-800">
-                История запросов пока пуста
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Каждая загрузка PDF-плана, запрос к локальной LLM (Ollama), проверка помещения человеком и экспорт ведомости ХОВС фиксируются здесь автоматически.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-200">
-              {filteredHistory.map((item) => {
-                const isExpanded = expandedHistoryId === item.id;
-                const StatusIcon =
-                  item.status === 'error'
-                    ? XCircle
-                    : item.status === 'warning'
-                    ? AlertTriangle
-                    : CheckCircle2;
-                const statusColor =
-                  item.status === 'error'
-                    ? 'text-red-700'
-                    : item.status === 'warning'
-                    ? 'text-amber-700'
-                    : 'text-emerald-700';
-
-                return (
-                  <div key={item.id} className="px-5 py-3.5 hover:bg-slate-50/70 transition-colors">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <StatusIcon className={`w-4 h-4 mt-0.5 shrink-0 ${statusColor}`} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-bold text-slate-900">{item.title}</span>
-                            <span className="text-[11px] text-slate-400">·</span>
-                            <span className="text-[11px] font-medium text-[#0F4C81]">
-                              {HISTORY_TYPE_LABELS[item.type] || item.type}
-                            </span>
-                            {item.model && (
-                              <>
-                                <span className="text-[11px] text-slate-400">·</span>
-                                <span className="text-[11px] font-mono text-slate-600">{item.model}</span>
-                              </>
-                            )}
-                          </div>
-                          {item.summary && (
-                            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                              {item.summary}
-                            </p>
-                          )}
-                          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-slate-500">
-                            <span>{formatDateTime(item.timestamp)}</span>
-                            {item.floorName && <span className="font-sans">Этаж: {item.floorName}</span>}
-                            {item.fileName && <span className="font-sans">Файл: {item.fileName}</span>}
-                            {item.roomsCount > 0 && <span>Помещений: {item.roomsCount}</span>}
-                            {(item.totalSupply > 0 || item.totalExhaust > 0) && (
-                              <span>
-                                П/В:{' '}
-                                <span className="text-sky-700 font-semibold">{item.totalSupply.toLocaleString('ru-RU')}</span>
-                                {' / '}
-                                <span className="text-orange-700 font-semibold">{item.totalExhaust.toLocaleString('ru-RU')}</span>
-                                {' м³/ч'}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {item.details && (
-                          <button
-                            type="button"
-                            onClick={() => setExpandedHistoryId(isExpanded ? null : item.id)}
-                            className="px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-300 text-[11px] font-medium text-slate-700 flex items-center gap-1"
-                          >
-                            Детали
-                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onDeleteHistoryEntry(item.id)}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors"
-                          title="Удалить запись"
-                          aria-label="Удалить запись из истории"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {isExpanded && item.details && (
-                      <div className="mt-3 ml-7 p-3 rounded-lg bg-[#F8FAFC] border border-slate-200 text-[11px] font-mono text-slate-700 whitespace-pre-wrap break-words">
-                        {typeof item.details === 'string'
-                          ? item.details
-                          : JSON.stringify(item.details, null, 2)}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <ProjectsPanel
+          projects={projects}
+          currentProjectId={currentProjectId}
+          onOpenProject={onOpenProject}
+          onDeleteProject={onDeleteProject}
+          onNewProject={onNewProject}
+        />
       )}
 
       {/* РАЗДЕЛ 2: ДОКУМЕНТЫ НОРМАТИВОВ ГОСТ И СП */}

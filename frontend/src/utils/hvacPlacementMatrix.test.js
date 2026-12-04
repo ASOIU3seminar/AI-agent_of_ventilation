@@ -53,16 +53,16 @@ test('Матрица офисов: размещение 1..60 чел. × реж�
 test('Матрица сантехнических приборов: все комбинации унитазов, писсуаров, душевых и раковин', async (t) => {
   const combos = [
     { name: 'Санузел 1у', toilets: 1, urinals: 0, showers: 0, sinks: 0, expected: 50 },
-    { name: 'Санузел 1у+1р', toilets: 1, urinals: 0, showers: 0, sinks: 1, expected: 70 },
-    { name: 'Санузел 2у+2р', toilets: 2, urinals: 0, showers: 0, sinks: 2, expected: 140 },
-    { name: 'Санузел муж. 2у+2п+2р', toilets: 2, urinals: 2, showers: 0, sinks: 2, expected: 190 },
-    { name: 'Санузел муж. 4у+4п+3р', toilets: 4, urinals: 4, showers: 0, sinks: 3, expected: 360 },
-    { name: 'Санузел жен. 6у+4р', toilets: 6, urinals: 0, showers: 0, sinks: 4, expected: 380 },
+    { name: 'Санузел 1у+1р', toilets: 1, urinals: 0, showers: 0, sinks: 1, expected: 50 },
+    { name: 'Санузел 2у+2р', toilets: 2, urinals: 0, showers: 0, sinks: 2, expected: 100 },
+    { name: 'Санузел муж. 2у+2п+2р', toilets: 2, urinals: 2, showers: 0, sinks: 2, expected: 150 },
+    { name: 'Санузел муж. 4у+4п+3р', toilets: 4, urinals: 4, showers: 0, sinks: 3, expected: 300 },
+    { name: 'Санузел жен. 6у+4р', toilets: 6, urinals: 0, showers: 0, sinks: 4, expected: 300 },
     { name: 'Душевая 1 сетка', toilets: 0, urinals: 0, showers: 1, sinks: 0, expected: 75 },
-    { name: 'Душевая 3 сетки + 1 раковина', toilets: 0, urinals: 0, showers: 3, sinks: 1, expected: 245 },
-    { name: 'Душевая 6 сеток + 2 раковины', toilets: 0, urinals: 0, showers: 6, sinks: 2, expected: 490 },
-    { name: 'Совмещенный с/у 1у+1д+1р', toilets: 1, urinals: 0, showers: 1, sinks: 1, expected: 145 },
-    { name: 'Только раковины (3 шт = 60 > 50)', toilets: 0, urinals: 0, showers: 0, sinks: 3, expected: 60 },
+    { name: 'Душевая 3 сетки + 1 раковина', toilets: 0, urinals: 0, showers: 3, sinks: 1, expected: 225 },
+    { name: 'Душевая 6 сеток + 2 раковины', toilets: 0, urinals: 0, showers: 6, sinks: 2, expected: 450 },
+    { name: 'Совмещенный с/у 1у+1д+1р', toilets: 1, urinals: 0, showers: 1, sinks: 1, expected: 125 },
+    { name: 'Только раковины (3 шт, проектный min 50)', toilets: 0, urinals: 0, showers: 0, sinks: 3, expected: 50 },
     { name: 'Только 1 писсуар (25 -> min 50)', toilets: 0, urinals: 1, showers: 0, sinks: 0, expected: 50 }
   ];
 
@@ -126,7 +126,7 @@ test('Матрица тепловыделяющего оборудования: 
   }
 });
 
-test('Матрица автостоянок: плотность машиномест, режимы spaces/k3/k5 и разрежение -20%', async (t) => {
+test('Матрица автостоянок: плотность машиномест, режимы spaces/k3/k5 и соотношение Lпр=Lвыт/1.2', async (t) => {
   const parkingScenarios = [
     { area: 300, spaces: 8, mode: 'spaces' },
     { area: 1200, spaces: 50, mode: 'spaces' },
@@ -147,8 +147,8 @@ test('Матрица автостоянок: плотность машиноме
         3.5
       );
       assert.equal(r.categoryId, 'parking');
-      assert.equal(r.requiredSupplyAir, Math.round(r.requiredExhaustAir * 0.8));
-      assert.ok(r.balance < 0, 'В автостоянке обязательно разрежение -20%');
+      assert.equal(r.requiredSupplyAir, Math.round(r.requiredExhaustAir / 1.2));
+      assert.ok(r.balance < 0, 'В автостоянке вытяжка должна преобладать над притоком');
     });
   }
 });
@@ -242,10 +242,10 @@ test('Матрица OCG-слоев PDF: проверка приоритета L
   assert.equal(out[0].peopleCount, 9);
   assert.equal(out[0].planInferenceNote, undefined);
 
-  // 2. Женский с/у с 6 кластерами -> 2 раковины + 4 унитаза = 4*50 + 2*20 = 240 м³/ч
+  // 2. Женский с/у с 6 кластерами -> 2 раковины + 4 унитаза = 4×50 = 200 м³/ч
   assert.equal(out[1].sinks, 2);
   assert.equal(out[1].toilets, 4);
-  assert.equal(evaluateRoomNorms(out[1], 3.0).requiredExhaustAir, 240);
+  assert.equal(evaluateRoomNorms(out[1], 3.0).requiredExhaustAir, 200);
 
   // 3. Офис с 4 группами мебели и 0 окнами -> 4 чел × 60 = 240 м³/ч (permanent)
   assert.equal(out[2].peopleCount, 4);

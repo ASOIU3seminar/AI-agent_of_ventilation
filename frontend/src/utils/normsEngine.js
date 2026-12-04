@@ -2,7 +2,7 @@ import { detectRoomCategoryId } from '../constants/categories.js';
 import { resolveNormativeSources } from '../constants/normativesLibrary.js';
 
 // Нормативный движок расчета воздухообмена и кратностей:
-// СП 60.13330.2020, СП 118.13330.2022, СП 113.13330.2016, СП 7.13130.2013, СП 41-101-95, СанПиН 1.2.3685-21
+// СП 60.13330.2020, СП 118.13330.2022, СП 113.13330.2023, СП 7.13130.2013, СП 41-101-95, СанПиН 1.2.3685-21
 
 function hasWord(text, word) {
   return new RegExp(`(^|[^а-яёa-z0-9])${word}([^а-яёa-z0-9]|$)`, 'i').test(text);
@@ -13,6 +13,47 @@ function calcHeatAssimilationFlow(heatGainKw, deltaT) {
   const q = Math.max(0, Number(heatGainKw) || 0);
   const dt = Math.max(2, Number(deltaT) || 8);
   return Math.round((3600 * q) / (1.005 * 1.2 * dt));
+}
+
+export const PARKING_CO_DEFAULTS = {
+  emissionGPerKm: 20.8,
+  entryDistanceKm: 0.25,
+  exitDistanceKm: 0.7,
+  engineCoefficient: 1.4,
+  calculationHours: 1,
+  entryShare: 0.02,
+  exitShare: 0.08,
+  indoorCoMgM3: 20,
+  outdoorCoMgM3: 0,
+  minFlowPerSpace: 150
+};
+
+// ОНТП-01-91 / практика расчета ассимиляции CO по СП 113.13330.2023 п. 8.3.10.
+// M, г/с = 10^-3 × q × L × A × Kc / (3.6 × t); Lco = 3.6×10^6 × M / ΔC.
+export function calculateParkingCo(rawRoom = {}, spacesInput = 0) {
+  const value = (key, fallback) => Number.isFinite(Number(rawRoom[key])) ? Number(rawRoom[key]) : fallback;
+  const spaces = Math.max(0, Number(spacesInput) || 0);
+  const params = {
+    emissionGPerKm: Math.max(0, value('parkingCoEmissionGPerKm', PARKING_CO_DEFAULTS.emissionGPerKm)),
+    entryDistanceKm: Math.max(0, value('parkingEntryDistanceKm', PARKING_CO_DEFAULTS.entryDistanceKm)),
+    exitDistanceKm: Math.max(0, value('parkingExitDistanceKm', PARKING_CO_DEFAULTS.exitDistanceKm)),
+    engineCoefficient: Math.max(0.1, value('parkingEngineCoefficient', PARKING_CO_DEFAULTS.engineCoefficient)),
+    calculationHours: Math.max(0.1, value('parkingCalculationHours', PARKING_CO_DEFAULTS.calculationHours)),
+    entryShare: Math.max(0, value('parkingEntryShare', PARKING_CO_DEFAULTS.entryShare)),
+    exitShare: Math.max(0, value('parkingExitShare', PARKING_CO_DEFAULTS.exitShare)),
+    indoorCoMgM3: Math.max(0.1, value('parkingIndoorCoMgM3', PARKING_CO_DEFAULTS.indoorCoMgM3)),
+    outdoorCoMgM3: Math.max(0, value('parkingOutdoorCoMgM3', PARKING_CO_DEFAULTS.outdoorCoMgM3)),
+    minFlowPerSpace: Math.max(0, value('parkingMinFlowPerSpace', PARKING_CO_DEFAULTS.minFlowPerSpace))
+  };
+  const entries = spaces * params.entryShare;
+  const exits = spaces * params.exitShare;
+  const entryMassGS = (1e-3 * params.emissionGPerKm * params.entryDistanceKm * entries * params.engineCoefficient) / (3.6 * params.calculationHours);
+  const exitMassGS = (1e-3 * params.emissionGPerKm * params.exitDistanceKm * exits * params.engineCoefficient) / (3.6 * params.calculationHours);
+  const massGS = entryMassGS + exitMassGS;
+  const deltaCo = Math.max(0.1, params.indoorCoMgM3 - params.outdoorCoMgM3);
+  const byCo = Math.round((3.6e6 * massGS) / deltaCo);
+  const bySpaces = Math.round(spaces * params.minFlowPerSpace);
+  return { ...params, spaces, entries, exits, entryMassGS, exitMassGS, massGS, deltaCo, byCo, bySpaces, exhaust: Math.max(byCo, bySpaces) };
 }
 
 export function evaluateRoomNorms(rawRoom, netHeight) {
@@ -45,9 +86,11 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   let showers = rawRoom.showers !== undefined ? rawRoom.showers : 0;
   let sinks = rawRoom.sinks !== undefined ? rawRoom.sinks : 0;
   const enforceSanitaryMinK = rawRoom.enforceSanitaryMinK !== undefined ? !!rawRoom.enforceSanitaryMinK : false;
+  const includeSinkExhaust = rawRoom.includeSinkExhaust !== undefined ? !!rawRoom.includeSinkExhaust : false;
 
-  const parkingCalcMode = rawRoom.parkingCalcMode || 'spaces'; // 'spaces' | 'k3' | 'k5'
-  const parkingSpaces = rawRoom.parkingSpaces !== undefined ? rawRoom.parkingSpaces : Math.max(1, Math.round(area / 28));
+  const parkingCalcMode = rawRoom.parkingCalcMode || 'co'; // 'co' | 'spaces' | 'k3' | 'k5'
+  const parkingSpaces = rawRoom.parkingSpaces !== undefined ? Math.max(0, Math.round(Number(rawRoom.parkingSpaces) || 0)) : Math.max(1, Math.round(area / 28));
+  const parkingCo = calculateParkingCo(rawRoom, parkingSpaces);
   const isEnclosedRamp = rawRoom.isEnclosedRamp !== undefined ? !!rawRoom.isEnclosedRamp : true;
 
   const heatGainKw = rawRoom.heatGainKw !== undefined ? Number(rawRoom.heatGainKw) : 0;
@@ -103,7 +146,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   // 1. РАМПА ВЪЕЗДА-ВЫЕЗДА АВТОСТОЯНКИ
   else if (lower.includes('рампа')) {
     normalizedType = 'Рампа автостоянки';
-    normCode = 'СП 113.13330.2016 п. 6.3';
+    normCode = 'СП 113.13330.2023 п. 6.3';
     if (isEnclosedRamp) {
       normCitation = 'Закрытая рампа: приток K=2.0, вытяжка K=2.5 ч⁻¹ (разрежение 20%)';
       normRangeText = 'Kпр=2.0 / Kвыт=2.5 ч⁻¹';
@@ -127,35 +170,41 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   // 2. ПОДЗЕМНАЯ АВТОСТОЯНКА (ХРАНЕНИЕ АВТОМОБИЛЕЙ)
   else if (catId === 'parking') {
     normalizedType = 'Автостоянка';
-    normCode = 'СП 113.13330.2016 / ОНТП-01-91';
+    normCode = 'СП 113.13330.2023 п. 8.3.10 / ОНТП-01-91';
     systemTag = 'П-Паркинг / В-Паркинг';
 
-    if (parkingCalcMode === 'spaces') {
-      const bySpaces = parkingSpaces * 150;
-      const minByRate = Math.round(volume * 2.0);
-      exhaustRate = Math.max(bySpaces, minByRate);
-      inflowRate = Math.round(exhaustRate * 0.8);
-      normCitation = `Расчет по машиноместам (150 м³/ч на м/м по СО, min Kвыт=2.0 ч⁻¹) с 20% разрежением`;
-      normRangeText = '150 м³/ч/м·м (min Kвыт≥2.0), Lпр=0.8·Lвыт';
-      calculationMethod = `По машиноместам (${parkingSpaces} м/м, min K=2.0)`;
-      calculationFormula = `Lвыт = max(${parkingSpaces}×150, 2.0×${volume}) = ${exhaustRate} м³/ч; Lпр = 0.8×${exhaustRate} = ${inflowRate} м³/ч`;
-      conditionsSummary = `${parkingSpaces} м/м (≈${Math.round(area / Math.max(1, parkingSpaces))} м²/м·м), разрежение -20%`;
+    if (parkingCalcMode === 'co') {
+      exhaustRate = parkingCo.exhaust;
+      inflowRate = Math.round(exhaustRate / 1.2);
+      normCitation = 'Основной расчет по ассимиляции CO от въезжающих и выезжающих автомобилей; 150 м³/ч на м/м — проверочный минимум ОНТП/МГСН';
+      normRangeText = 'max(LCO, N×150), Lпр=Lвыт/1.2';
+      calculationMethod = `По CO и машиноместам (${parkingSpaces} м/м)`;
+      calculationFormula = `M = ${parkingCo.massGS.toFixed(6)} г/с; LCO = ${parkingCo.byCo} м³/ч; Lвыт = max(${parkingCo.byCo}, ${parkingSpaces}×${parkingCo.minFlowPerSpace}=${parkingCo.bySpaces}) = ${exhaustRate} м³/ч; Lпр = ${exhaustRate}/1.2 = ${inflowRate} м³/ч`;
+      conditionsSummary = `${parkingSpaces} м/м; въезды ${parkingCo.entries.toFixed(2)}, выезды ${parkingCo.exits.toFixed(2)} авт/ч; CO ${parkingCo.outdoorCoMgM3}→${parkingCo.indoorCoMgM3} мг/м³`;
+    } else if (parkingCalcMode === 'spaces') {
+      exhaustRate = parkingCo.bySpaces;
+      inflowRate = Math.round(exhaustRate / 1.2);
+      normCitation = 'Сравнительный упрощенный вариант только по проверочному минимуму 150 м³/ч на м/м; основной расчет — по CO';
+      normRangeText = 'N×150, Lпр=Lвыт/1.2';
+      calculationMethod = `Упрощенно по машиноместам (${parkingSpaces} м/м)`;
+      calculationFormula = `Lвыт = ${parkingSpaces}×${parkingCo.minFlowPerSpace} = ${exhaustRate} м³/ч; Lпр = ${exhaustRate}/1.2 = ${inflowRate} м³/ч`;
+      conditionsSummary = `${parkingSpaces} м/м, сравнительный режим без расчета CO`;
     } else if (parkingCalcMode === 'k3') {
       exhaustRate = Math.round(volume * 3.0);
-      inflowRate = Math.round(volume * 2.4);
-      normCitation = 'Удельная кратность паркинга: вытяжка K=3.0, приток K=2.4 ч⁻¹ (разрежение -20%)';
-      normRangeText = 'Kпр=2.4 / Kвыт=3.0 ч⁻¹';
-      calculationMethod = 'По кратности (Kпр=2.4, Kвыт=3.0)';
-      calculationFormula = `Lвыт = 3.0 × ${volume} = ${exhaustRate} м³/ч; Lпр = 2.4 × ${volume} = ${inflowRate} м³/ч`;
-      conditionsSummary = `Режим средней кратности Kвыт=3.0 / Kпр=2.4 ч⁻¹`;
+      inflowRate = Math.round(exhaustRate / 1.2);
+      normCitation = 'Сравнительная оценка по кратности Kвыт=3.0 ч⁻¹; не заменяет основной расчет по CO';
+      normRangeText = 'Kвыт=3.0 ч⁻¹, Lпр=Lвыт/1.2';
+      calculationMethod = 'Сравнение по кратности (Kвыт=3.0)';
+      calculationFormula = `Lвыт = 3.0 × ${volume} = ${exhaustRate} м³/ч; Lпр = ${exhaustRate}/1.2 = ${inflowRate} м³/ч`;
+      conditionsSummary = 'Сравнительный режим Kвыт=3.0 ч⁻¹';
     } else {
       exhaustRate = Math.round(volume * 5.0);
-      inflowRate = Math.round(volume * 4.0);
-      normCitation = 'Пиковая кратность паркинга (запас по ОНТП): вытяжка K=5.0, приток K=4.0 ч⁻¹';
-      normRangeText = 'Kпр=4.0 / Kвыт=5.0 ч⁻¹';
-      calculationMethod = 'По кратности (Kпр=4.0, Kвыт=5.0)';
-      calculationFormula = `Lвыт = 5.0 × ${volume} = ${exhaustRate} м³/ч; Lпр = 4.0 × ${volume} = ${inflowRate} м³/ч`;
-      conditionsSummary = `Усиленный режим Kвыт=5.0 / Kпр=4.0 ч⁻¹`;
+      inflowRate = Math.round(exhaustRate / 1.2);
+      normCitation = 'Сравнительная оценка по кратности Kвыт=5.0 ч⁻¹; не заменяет основной расчет по CO';
+      normRangeText = 'Kвыт=5.0 ч⁻¹, Lпр=Lвыт/1.2';
+      calculationMethod = 'Сравнение по кратности (Kвыт=5.0)';
+      calculationFormula = `Lвыт = 5.0 × ${volume} = ${exhaustRate} м³/ч; Lпр = ${exhaustRate}/1.2 = ${inflowRate} м³/ч`;
+      conditionsSummary = 'Сравнительный режим Kвыт=5.0 ч⁻¹';
     }
   }
   // 3. МУСОРОКАМЕРА (СТРОГО ИЗОЛИРОВАННАЯ ВЫТЯЖКА)
@@ -174,10 +223,10 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   // 4. САНУЗЛЫ И ДУШЕВЫЕ (СП 118.13330.2022 табл. 7.1 / СП 44.13330.2011)
   else if (catId === 'bathroom') {
     normalizedType = lower.includes('душ') ? 'Душевая' : 'Санузел';
-    normCode = 'СП 118.13330.2022 табл. 7.1 / СП 44.13330';
-    normCitation = '50 м³/ч на унитаз, 25 м³/ч на писсуар, 75 м³/ч на душ. сетку (компенсация перетоком)';
+    normCode = 'СП 44.13330.2011 табл. 2 / СП 118.13330.2022';
+    normCitation = 'Административно-бытовой сценарий: 50 м³/ч на унитаз, 25 м³/ч на писсуар, 75 м³/ч на душевую сетку. Раковины не добавляют автоматически 20 м³/ч.';
     normRangeText = lower.includes('душ') ? '75 м³/ч/душ (K≥5.0 ч⁻¹)' : '50 м³/ч/унит, 25/писс (K≥3.0 ч⁻¹)';
-    calculationMethod = 'По сан. приборам (СП 118.13330)';
+    calculationMethod = 'По сан. приборам (СП 44.13330.2011)';
 
     if (toilets === 0 && urinals === 0 && showers === 0 && sinks === 0) {
       if (lower.includes('душ')) {
@@ -193,7 +242,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     }
 
     inflowRate = 0;
-    const byFixtures = (toilets * 50) + (urinals * 25) + (showers * 75) + (sinks * 20);
+    const byFixtures = (toilets * 50) + (urinals * 25) + (showers * 75) + (includeSinkExhaust ? sinks * 20 : 0);
     const minRate = lower.includes('душ') ? Math.round(volume * 5.0) : Math.round(volume * 3.0);
     exhaustRate = enforceSanitaryMinK ? Math.max(50, byFixtures, minRate) : Math.max(50, byFixtures);
 
@@ -201,12 +250,12 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     if (toilets > 0) parts.push(`${toilets} унит×50`);
     if (urinals > 0) parts.push(`${urinals} писс×25`);
     if (showers > 0) parts.push(`${showers} душ×75`);
-    if (sinks > 0) parts.push(`${sinks} умыв×20`);
+    if (includeSinkExhaust && sinks > 0) parts.push(`${sinks} умыв×20`);
     const fixtureFormula = parts.length > 0 ? parts.join(' + ') : '50';
 
     calculationFormula = enforceSanitaryMinK && minRate > byFixtures
       ? `Lвыт = max(${fixtureFormula}, ${lower.includes('душ') ? '5.0' : '3.0'}×${volume}) = ${exhaustRate} м³/ч; Lпр = 0`
-      : `Lвыт = ${fixtureFormula} = ${exhaustRate} м³/ч; Lпр = 0 (переток по СП 118.13330)`;
+      : `Lвыт = ${fixtureFormula} = ${exhaustRate} м³/ч; Lпр = 0 (переток по СП 44.13330)`;
     systemTag = 'В-СУ';
     conditionsSummary = `${parts.join(', ') || '1 прибор'}${enforceSanitaryMinK ? ' + контроль min K' : ''}`;
   }
@@ -394,10 +443,10 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     systemTag = 'П1 / В-Кухня';
     conditionsSummary = hasCookingEquipment ? 'С тепловым оборудованием (разрежение -25%)' : 'Буфет / обеденная зона';
   }
-  // 12. ОФИСЫ / КАБИНЕТЫ / ПЕРЕГОВОРНЫЕ (СП 60.13330.2020 Прил. Ж / СанПиН 1.2.3685-21)
+  // 12. ОФИСЫ / КАБИНЕТЫ (СП 60.13330.2020 Прил. В); 30 м³/ч — отдельное проектное допущение
   else if (catId === 'office') {
     normalizedType = 'Офис / Рабочее помещение';
-    normCode = 'СП 60.13330.2020 прил. Ж / СанПиН 1.2.3685-21';
+    normCode = 'СП 60.13330.2020 прил. В / СанПиН 1.2.3685-21';
 
     if (peopleCount <= 0) {
       const sqPerPerson = (lower.includes('руковод') || lower.includes('кабинет')) ? 12.0 : (lower.includes('переговор') ? 2.5 : 6.0);
@@ -557,8 +606,8 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   if (catId === 'parking' && parkingCalcMode === 'k5') {
     auditFindings.push({
       severity: 'warning',
-      title: 'Пиковая кратность паркинга K=5.0',
-      detail: `При высоте ${height} м кратность K=5 дает ~${Math.round(exhaustRate / Math.max(1, parkingSpaces))} м³/ч на м/м. Переключение на расчет по м/м (150 м³/ч) по СП 113.13330 снизит расход и стоимость сметы.`
+      title: 'Сравнительная кратность паркинга K=5.0',
+      detail: `При высоте ${height} м кратность K=5 дает ~${Math.round(exhaustRate / Math.max(1, parkingSpaces))} м³/ч на м/м. Вернитесь к основному расчету по CO и машиноместам: кратность K=5 не является основным требованием СП 113.13330.2023.`
     });
   }
   if (rawRoom.fireCategory && /^В[1-3]$/i.test(rawRoom.fireCategory) && (inflowRate > 0 || exhaustRate > 0)) {
@@ -646,7 +695,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         `Lвыт = 2.5 × ${volume} = ${encExh} м³/ч; Lпр = 2.0 × ${volume} = ${encSup} м³/ч`,
         encSup,
         encExh,
-        'СП 113.13330.2016 п. 6.3',
+        'СП 113.13330.2023 п. 6.3',
         autoSelected && isEnclosedRamp
       ),
       makeVariant(
@@ -655,45 +704,56 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         'Lпр = 0 м³/ч; Lвыт = 0 м³/ч (естественное проветривание + ВТЗ)',
         0,
         0,
-        'СП 113.13330.2016 п. 6.3',
+        'СП 113.13330.2023 п. 6.3',
         autoSelected && !isEnclosedRamp
       )
     );
   } else if (catId === 'parking') {
-    const bySpacesRaw = parkingSpaces * 150;
-    const minK2 = Math.round(volume * 2.0);
-    const spExh = Math.max(bySpacesRaw, minK2);
-    const spSup = Math.round(spExh * 0.8);
+    const coExh = parkingCo.exhaust;
+    const coSup = Math.round(coExh / 1.2);
+    const spExh = parkingCo.bySpaces;
+    const spSup = Math.round(spExh / 1.2);
     const k3Exh = Math.round(volume * 3.0);
-    const k3Sup = Math.round(volume * 2.4);
+    const k3Sup = Math.round(k3Exh / 1.2);
     const k5Exh = Math.round(volume * 5.0);
-    const k5Sup = Math.round(volume * 4.0);
+    const k5Sup = Math.round(k5Exh / 1.2);
     calculationVariants.push(
       makeVariant(
+        'parking-co',
+        `Основной: по CO и машиноместам (${parkingSpaces} м/м)`,
+        `M = ${parkingCo.massGS.toFixed(6)} г/с; LCO = 3.6×10^6×M/(${parkingCo.indoorCoMgM3}-${parkingCo.outdoorCoMgM3}) = ${parkingCo.byCo}; Lвыт = max(LCO, ${parkingCo.bySpaces}) = ${coExh} м³/ч; Lпр = ${coExh}/1.2 = ${coSup} м³/ч`,
+        coSup,
+        coExh,
+        'СП 113.13330.2023 п. 8.3.10 / ОНТП-01-91',
+        autoSelected && parkingCalcMode === 'co',
+        '150 м³/ч на м/м — проверочный минимум, а не требование п. 8.3.10'
+      ),
+      makeVariant(
         'parking-spaces',
-        `По числу машиномест (${parkingSpaces} м/м × 150, min K=2.0)`,
-        `Lвыт = max(${parkingSpaces}×150 = ${bySpacesRaw}, 2.0×${volume} = ${minK2}) = ${spExh} м³/ч; Lпр = 0.8×${spExh} = ${spSup} м³/ч`,
+        `Сравнение: только проверочный минимум (${parkingSpaces} м/м × 150)`,
+        `Lвыт = ${parkingSpaces}×${parkingCo.minFlowPerSpace} = ${spExh} м³/ч; Lпр = ${spExh}/1.2 = ${spSup} м³/ч`,
         spSup,
         spExh,
-        'СП 113.13330.2016 п. 6.3.1',
-        autoSelected && parkingCalcMode === 'spaces'
+        'ОНТП-01-91 / МГСН (проверочный минимум)',
+        autoSelected && parkingCalcMode === 'spaces',
+        'Упрощенная оценка без расчета массы CO'
       ),
       makeVariant(
         'parking-k3',
-        'По средней кратности паркинга (Kвыт=3.0 / Kпр=2.4)',
-        `Lвыт = 3.0 × ${volume} = ${k3Exh} м³/ч; Lпр = 2.4 × ${volume} = ${k3Sup} м³/ч`,
+        'Сравнение: кратность Kвыт=3.0 ч⁻¹',
+        `Lвыт = 3.0 × ${volume} = ${k3Exh} м³/ч; Lпр = ${k3Exh}/1.2 = ${k3Sup} м³/ч`,
         k3Sup,
         k3Exh,
-        'СП 113.13330.2016',
+        'Сравнительный инженерный расчет (не основной метод СП 113)',
         autoSelected && parkingCalcMode === 'k3'
       ),
       makeVariant(
         'parking-k5',
-        'По пиковой кратности ОНТП (Kвыт=5.0 / Kпр=4.0)',
-        `Lвыт = 5.0 × ${volume} = ${k5Exh} м³/ч; Lпр = 4.0 × ${volume} = ${k5Sup} м³/ч`,
+        'Сравнение: кратность Kвыт=5.0 ч⁻¹',
+        `Lвыт = 5.0 × ${volume} = ${k5Exh} м³/ч; Lпр = ${k5Exh}/1.2 = ${k5Sup} м³/ч`,
         k5Sup,
         k5Exh,
-        'ОНТП-01-91 / СП 113.13330.2016',
+        'Сравнительный инженерный расчет (не основной метод СП 113)',
         autoSelected && parkingCalcMode === 'k5'
       )
     );
@@ -722,7 +782,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
       )
     );
   } else if (catId === 'bathroom') {
-    const byFix = (toilets * 50) + (urinals * 25) + (showers * 75) + (sinks * 20);
+    const byFix = (toilets * 50) + (urinals * 25) + (showers * 75) + (includeSinkExhaust ? sinks * 20 : 0);
     const fixClamped = Math.max(50, byFix);
     const minKVal = lower.includes('душ') ? 5.0 : 3.0;
     const byMinK = Math.round(volume * minKVal);
@@ -731,16 +791,16 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     if (toilets > 0) parts.push(`${toilets}×50`);
     if (urinals > 0) parts.push(`${urinals}×25`);
     if (showers > 0) parts.push(`${showers}×75`);
-    if (sinks > 0) parts.push(`${sinks}×20`);
+    if (includeSinkExhaust && sinks > 0) parts.push(`${sinks}×20`);
     const sumExpr = parts.length > 0 ? parts.join(' + ') : '0';
     calculationVariants.push(
       makeVariant(
         'bath-fixtures',
-        'По санитарным приборам (табл. 7.1, min 50 м³/ч)',
+        'По санитарным приборам (СП 44, min 50 м³/ч)',
         `Lвыт = max(50, ${sumExpr} = ${byFix}) = ${fixClamped} м³/ч; Lпр = 0 (переток)`,
         0,
         fixClamped,
-        'СП 118.13330.2022 табл. 7.1',
+        'СП 44.13330.2011 табл. 2',
         autoSelected && (!enforceSanitaryMinK || fixClamped >= byMinK)
       ),
       makeVariant(
@@ -1005,7 +1065,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         `Lпр = Lвыт = ${peopleCount} × 60 = ${f60} м³/ч`,
         f60,
         f60,
-        'СП 60.13330.2020 прил. Ж / СанПиН 1.2.3685-21',
+        'СП 60.13330.2020 прил. В / СанПиН 1.2.3685-21',
         autoSelected && occupancyMode === 'permanent' && !minKWon
       ),
       makeVariant(
@@ -1014,7 +1074,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         `Lпр = Lвыт = ${peopleCount} × 40 = ${f40} м³/ч`,
         f40,
         f40,
-        'СП 60.13330.2020 прил. Ж табл. Ж.1',
+        'СП 60.13330.2020 прил. В табл. В.1',
         autoSelected && occupancyMode === 'natural' && !minKWon
       ),
       makeVariant(
@@ -1023,7 +1083,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         `Lпр = Lвыт = ${peopleCount} × 30 = ${f30} м³/ч`,
         f30,
         f30,
-        'СП 60.13330.2020 прил. Ж табл. Ж.1',
+        'Проектное допущение для временного пребывания (не табл. В.1)',
         autoSelected && occupancyMode === 'temporary' && !minKWon
       ),
       makeVariant(
@@ -1145,8 +1205,10 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     showers,
     sinks,
     enforceSanitaryMinK,
+    includeSinkExhaust,
     parkingCalcMode,
     parkingSpaces,
+    parkingCo,
     isEnclosedRamp,
     heatGainKw,
     deltaT,
@@ -1287,9 +1349,9 @@ export function auditFloorVentilation(rooms) {
         id: 'parking-k5',
         domain: 'Кратность и экономика',
         severity: 'warning',
-        norm: 'СП 113.13330.2016 п. 6.3',
-        title: `В ${k5Parking.length} зоне(ах) паркинга применена пиковая кратность K=5.0`,
-        detail: 'Рекомендуется использовать расчет по количеству машиномест (150 м³/ч на м/м, min K=2.0) для оптимизации сметы и сечений.'
+        norm: 'СП 113.13330.2023 п. 8.3.10',
+        title: `В ${k5Parking.length} зоне(ах) паркинга применена сравнительная кратность K=5.0`,
+        detail: 'Для основного расчета используйте ассимиляцию CO с контролем минимума 150 м³/ч на машиноместо и притоком Lвыт/1.2.'
       });
     }
 

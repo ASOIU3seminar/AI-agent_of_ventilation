@@ -1,5 +1,5 @@
-import React, { useState, useRef, useMemo } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, CheckCheck } from 'lucide-react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { ZoomIn, ZoomOut, RotateCcw, CheckCheck, Hash } from 'lucide-react';
 import { ROOM_CATEGORIES, detectRoomCategoryId } from '../constants/categories.js';
 import { CategoryLegend } from './CategoryLegend.jsx';
 import { PlanCanvas } from './PlanCanvas.jsx';
@@ -25,9 +25,17 @@ export function MapPage({
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [activeCategoryFilter, setActiveCategoryFilter] = useState(null);
+  const [showRoomNumbers, setShowRoomNumbers] = useState(false);
   const svgContainerRef = useRef(null);
 
   const selectedRoom = rooms.find(r => r.roomId === selectedId) || rooms[0];
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setIsDragging(false);
+    setActiveCategoryFilter(null);
+  }, [activeFloor?.id]);
 
   const activeCategories = useMemo(() => {
     const counts = {};
@@ -42,12 +50,12 @@ export function MapPage({
 
   const handleWheel = (e) => {
     e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.1 : 0.1;
-    setZoom(z => Math.min(Math.max(0.4, +(z + delta).toFixed(2)), 3.0));
+    const delta = e.deltaY > 0 ? -0.2 : 0.2;
+    setZoom(z => Math.min(Math.max(0.4, +(z + delta).toFixed(2)), 6.0));
   };
 
   const handleMouseDown = (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.target.closest('button, [data-room-zone], input, select, a')) return;
     setIsDragging(true);
     setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   };
@@ -97,9 +105,26 @@ export function MapPage({
                 Подтвердить все
               </button>
             )}
+            {rooms.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowRoomNumbers(value => !value)}
+                className={`px-2.5 py-1.5 rounded-md border text-[11px] font-semibold flex items-center gap-1.5 transition-colors mr-1 ${
+                  showRoomNumbers
+                    ? 'bg-sky-50 text-sky-800 border-sky-300'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+                title={showRoomNumbers ? 'Скрыть номера и оставить компактные точки' : 'Показать номера помещений на плане'}
+                aria-label="Показать номера помещений"
+                aria-pressed={showRoomNumbers}
+              >
+                <Hash className="w-3.5 h-3.5" />
+                Номера
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setZoom(z => Math.min(3.0, +(z + 0.2).toFixed(2)))}
+              onClick={() => setZoom(z => Math.min(6.0, +(z + 0.25).toFixed(2)))}
               className="p-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors"
               title="Приблизить"
               aria-label="Приблизить план"
@@ -108,7 +133,7 @@ export function MapPage({
             </button>
             <button
               type="button"
-              onClick={() => setZoom(z => Math.max(0.4, +(z - 0.2).toFixed(2)))}
+              onClick={() => setZoom(z => Math.max(0.4, +(z - 0.25).toFixed(2)))}
               className="p-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors"
               title="Отдалить"
               aria-label="Отдалить план"
@@ -146,6 +171,8 @@ export function MapPage({
           selectedRoom={selectedRoom}
           onSelectRoom={onSelectRoom}
           activeCategoryFilter={activeCategoryFilter}
+          showRoomNumbers={showRoomNumbers}
+          activeFloor={activeFloor}
           zoom={zoom}
           pan={pan}
           isDragging={isDragging}

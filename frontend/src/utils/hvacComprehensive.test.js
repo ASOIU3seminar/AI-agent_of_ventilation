@@ -129,23 +129,33 @@ test('Диспетчерская и пост охраны распознаютс
 // 2. САНУЗЛЫ, ДУШЕВЫЕ, ПУИ: КОМБИНАЦИИ ПРИБОРОВ И ПЕРЕТОК (СП 118 / СП 44)
 // ============================================================================
 
-test('Одиночный санузел (1 унитаз + 1 раковина): Lвыт = 70 м³/ч, Lпр = 0 (переток)', () => {
+test('Одиночный санузел (1 унитаз + 1 раковина): Lвыт = 50 м³/ч, Lпр = 0 (переток)', () => {
   const r = evaluateRoomNorms({ rawName: 'Санузел МГН', area: 4.5, toilets: 1, sinks: 1 }, 3.0);
   assert.equal(r.categoryId, 'bathroom');
   assert.equal(r.requiredSupplyAir, 0);
-  assert.equal(r.requiredExhaustAir, 70);
-  assert.equal(r.balance, -70);
+  assert.equal(r.requiredExhaustAir, 50);
+  assert.equal(r.balance, -50);
   assert.equal(r.systemTag, 'В-СУ');
 });
 
-test('Мужской санузел: 2 унитаза + 3 писсуара + 2 раковины = 2×50 + 3×25 + 2×20 = 215 м³/ч', () => {
+test('Мужской санузел: 2 унитаза + 3 писсуара + 2 раковины = 175 м³/ч без отдельной добавки на раковины', () => {
   const r = evaluateRoomNorms(
     { rawName: 'Санузел мужской', area: 16, toilets: 2, urinals: 3, sinks: 2 },
     3.0
   );
   assert.equal(r.requiredSupplyAir, 0);
-  assert.equal(r.requiredExhaustAir, 215);
-  assert.match(r.calculationFormula, /2 унит×50 \+ 3 писс×25 \+ 2 умыв×20/);
+  assert.equal(r.requiredExhaustAir, 175);
+  assert.match(r.calculationFormula, /2 унит×50 \+ 3 писс×25/);
+  assert.doesNotMatch(r.calculationFormula, /умыв/);
+});
+
+test('Опциональный учет раковин включается только явной проектной настройкой', () => {
+  const r = evaluateRoomNorms(
+    { rawName: 'Санузел', area: 4.5, toilets: 1, sinks: 1, includeSinkExhaust: true },
+    3.0
+  );
+  assert.equal(r.requiredExhaustAir, 70);
+  assert.match(r.calculationFormula, /1 умыв×20/);
 });
 
 test('Женский санузел: автооценка приборов по площади (14 м² -> 4 унитаза -> 200 м³/ч)', () => {
@@ -172,9 +182,9 @@ test('Душевая на 4 сетки (4×75 = 300 м³/ч) без механи
   assert.equal(r.systemTag, 'В-СУ');
 });
 
-test('Совмещенный санузел с душевой (1 унитаз + 1 душ + 1 раковина = 145 м³/ч)', () => {
+test('Совмещенный санузел с душевой (1 унитаз + 1 душ + 1 раковина = 125 м³/ч)', () => {
   const r = evaluateRoomNorms({ rawName: 'Санузел с душем', area: 6, toilets: 1, showers: 1, sinks: 1 }, 3.0);
-  assert.equal(r.requiredExhaustAir, 145);
+  assert.equal(r.requiredExhaustAir, 125);
   assert.equal(r.requiredSupplyAir, 0);
 });
 
@@ -196,7 +206,7 @@ test('Контроль минимальной кратности в просто
   assert.equal(r.requiredExhaustAir, 180);
 });
 
-test('Санузел с минимальной защитой 50 м³/ч даже если указана только 1 раковина (20 -> 50)', () => {
+test('Санузел с одной раковиной получает проектный минимум 50 м³/ч', () => {
   const r = evaluateRoomNorms({ rawName: 'Уборная с умывальником', area: 3, sinks: 1 }, 3.0);
   assert.equal(r.requiredExhaustAir, 50);
 });
@@ -217,50 +227,61 @@ test('Крупная уборочная (10 м², H=3.5 м, V=35 м³): K=5.0 ->
 });
 
 // ============================================================================
-// 3. ПАРКИНГ, МАШИНОМЕСТА И РАМПЫ (СП 113.13330.2016)
+// 3. ПАРКИНГ, МАШИНОМЕСТА И РАМПЫ (СП 113.13330.2023)
 // ============================================================================
 
-test('Подземная автостоянка по числу машиномест (40 м/м × 150 = 6000 vs min K=2.0) + разрежение 20%', () => {
-  // area=800, H=3.0 => V=2400; 2.0*2400 = 4800; 40*150 = 6000 -> exhaust=6000, supply=4800
+test('Основной расчет автостоянки по CO: 40 м/м, LCO=3553, проверочный минимум 6000 м³/ч', () => {
+  const r = evaluateRoomNorms(
+    { rawName: 'Подземная автостоянка', area: 800, parkingSpaces: 40 },
+    3.0
+  );
+  assert.equal(r.categoryId, 'parking');
+  assert.equal(r.parkingCalcMode, 'co');
+  assert.ok(Math.abs(r.parkingCo.massGS - 0.0197368889) < 1e-9);
+  assert.equal(r.parkingCo.byCo, 3553);
+  assert.equal(r.parkingCo.bySpaces, 6000);
+  assert.equal(r.requiredExhaustAir, 6000);
+  assert.equal(r.requiredSupplyAir, 5000);
+  assert.equal(r.balance, -1000);
+  assert.equal(r.systemTag, 'П-Паркинг / В-Паркинг');
+});
+
+test('Сравнительный расчет по числу машиномест: 40 м/м × 150 = 6000, приток = вытяжка / 1.2', () => {
   const r = evaluateRoomNorms(
     { rawName: 'Подземная автостоянка', area: 800, parkingCalcMode: 'spaces', parkingSpaces: 40 },
     3.0
   );
-  assert.equal(r.categoryId, 'parking');
   assert.equal(r.requiredExhaustAir, 6000);
-  assert.equal(r.requiredSupplyAir, 4800);
-  assert.equal(r.balance, -1200);
-  assert.equal(r.systemTag, 'П-Паркинг / В-Паркинг');
+  assert.equal(r.requiredSupplyAir, 5000);
 });
 
-test('Автостоянка с малым числом м/м (10 м/м в 600 м²): срабатывает пол min Kвыт=2.0 ч⁻¹', () => {
-  // V = 600*3.6 = 2160; 10*150 = 1500 < 2.0*2160 = 4320 -> exhaust=4320, supply=3456
+test('Сравнительный режим spaces для 10 м/м не добавляет произвольный минимум по кратности', () => {
   const r = evaluateRoomNorms(
     { rawName: 'Паркинг легковых автомобилей', area: 600, parkingCalcMode: 'spaces', parkingSpaces: 10 },
     3.6
   );
-  assert.equal(r.requiredExhaustAir, 4320);
-  assert.equal(r.requiredSupplyAir, 3456);
+  assert.equal(r.requiredExhaustAir, 1500);
+  assert.equal(r.requiredSupplyAir, 1250);
 });
 
-test('Автостоянка в режиме средней кратности k3 (Kвыт=3.0, Kпр=2.4)', () => {
+test('Автостоянка в сравнительном режиме k3 (Kвыт=3.0, Lпр=Lвыт/1.2)', () => {
   const r = evaluateRoomNorms(
     { rawName: 'Подземный паркинг', area: 500, parkingCalcMode: 'k3' },
     3.0
   );
   assert.equal(r.requiredExhaustAir, 4500);
-  assert.equal(r.requiredSupplyAir, 3600);
+  assert.equal(r.requiredSupplyAir, 3750);
 });
 
-test('Автостоянка в пиковом режиме k5 (Kвыт=5.0, Kпр=4.0) выдает предупреждение аудита', () => {
+test('Автостоянка в сравнительном режиме k5 выдает предупреждение аудита', () => {
   const r = evaluateRoomNorms(
     { rawName: 'Подземная автостоянка', area: 500, parkingCalcMode: 'k5' },
     3.0
   );
   assert.equal(r.requiredExhaustAir, 7500);
-  assert.equal(r.requiredSupplyAir, 6000);
+  assert.equal(r.requiredSupplyAir, 6250);
   assert.equal(r.auditStatus, 'warning');
-  assert.ok(r.auditFindings.some(f => f.title.includes('Пиковая кратность')));
+  assert.ok(r.auditFindings.some(f => f.title.includes('Сравнительная кратность')));
 });
 
 test('Закрытая рампа автостоянки: Kвыт=2.5, Kпр=2.0 (разрежение -20%)', () => {
@@ -526,11 +547,11 @@ test('OCG fallback: мужской с/у с 5 санприборами -> 2 ум
   assert.equal(res.toilets, 2);
   assert.equal(res.urinals, 1);
   const calc = evaluateRoomNorms(res, 3.0);
-  // 2*50 + 1*25 + 2*20 = 165 м³/ч
-  assert.equal(calc.requiredExhaustAir, 165);
+  // Раковины не добавляют отдельные 20 м³/ч без явной проектной настройки.
+  assert.equal(calc.requiredExhaustAir, 125);
 });
 
-test('OCG fallback: санузел МГН с 2 санприборами -> 1 унитаз + 1 раковина (70 м³/ч)', () => {
+test('OCG fallback: санузел МГН с 2 санприборами -> 1 унитаз + 1 раковина (50 м³/ч)', () => {
   const [res] = applyPlanEvidenceFallback([
     {
       roomId: 'r2',
@@ -542,7 +563,7 @@ test('OCG fallback: санузел МГН с 2 санприборами -> 1 у�
   assert.equal(res.toilets, 1);
   assert.equal(res.sinks, 1);
   const calc = evaluateRoomNorms(res, 3.0);
-  assert.equal(calc.requiredExhaustAir, 70);
+  assert.equal(calc.requiredExhaustAir, 50);
 });
 
 test('OCG fallback: душевая с 3 кластерами сантехники -> 3 душ. сетки (225 м³/ч)', () => {
@@ -587,9 +608,9 @@ test('OCG fallback: паркинг с текстовым примечанием 
   ]);
   assert.equal(res.parkingSpaces, 28);
   const calc = evaluateRoomNorms(res, 3.0);
-  // max(28*150=4200, 2.0*2100=4200) = 4200; приток = 3360
+  // Проверочный минимум 28×150=4200 превышает расчетный LCO; приток = 4200/1.2.
   assert.equal(calc.requiredExhaustAir, 4200);
-  assert.equal(calc.requiredSupplyAir, 3360);
+  assert.equal(calc.requiredSupplyAir, 3500);
 });
 
 // ============================================================================
@@ -892,8 +913,8 @@ test('PDF приоритет OCG-подслоев: точный подсчет �
     }
   ]);
   const calc = evaluateRoomNorms(enriched, 3.0);
-  // 3*50 + 2*25 + 1*75 + 2*20 = 150 + 50 + 75 + 40 = 315 м³/ч
-  assert.equal(calc.requiredExhaustAir, 315);
+  // 3×50 + 2×25 + 1×75 = 275 м³/ч; раковины без отдельной добавки.
+  assert.equal(calc.requiredExhaustAir, 275);
   assert.match(enriched.planInferenceNote, /3 унит\., 2 писс\., 1 душ\., 2 раков\./);
 });
 
@@ -913,8 +934,8 @@ test('applyPlanEvidenceFallback распознает текстовые марк
   assert.equal(enriched.urinals, 2);
   assert.equal(enriched.sinks, 2);
   const calc = evaluateRoomNorms(enriched, 3.0);
-  // 3*50 + 2*25 + 2*20 = 240 м³/ч
-  assert.equal(calc.requiredExhaustAir, 240);
+  // 3×50 + 2×25 = 200 м³/ч; раковины учитываются в составе приборов.
+  assert.equal(calc.requiredExhaustAir, 200);
 });
 
 

@@ -100,10 +100,10 @@ export function extractFixtureMarksFromNotes(notes = []) {
 
     // 1. Явные фразы вида "2 унитаза", "3 унит.", "унитаз - 2", "2 писс.", "3 душ.", "2 рак.", "2 умыв."
     const patterns = [
-      { key: 'toilets', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:унитаз\w*|унит\.?)|(?:унитаз\w*|унит\.?)\s*[-:×x]?\s*(\d{1,2}))/gi },
-      { key: 'urinals', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:писсуар\w*|писс?\.?)|(?:писсуар\w*|писс?\.?)\s*[-:×x]?\s*(\d{1,2}))/gi },
-      { key: 'showers', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:душев\w*|душ\.?)|(?:душев\w*|душ\.?)\s*[-:×x]?\s*(\d{1,2}))/gi },
-      { key: 'sinks', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:раковин\w*|рак\.?|умывальн\w*|умыв\.?)|(?:раковин\w*|рак\.?|умывальн\w*|умыв\.?)\s*[-:×x]?\s*(\d{1,2}))/gi }
+      { key: 'toilets', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:унитаз\w*|унит\.?)|(?:унитаз\w*|унит\.?)\s*(?:-|:|×|x)?\s*(\d{1,2}))/gi },
+      { key: 'urinals', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:писсуар\w*|писс?\.?)|(?:писсуар\w*|писс?\.?)\s*(?:-|:|×|x)?\s*(\d{1,2}))/gi },
+      { key: 'showers', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:душев\w*|душ\.?)|(?:душев\w*|душ\.?)\s*(?:-|:|×|x)?\s*(\d{1,2}))/gi },
+      { key: 'sinks', re: /(?:(\d{1,2})\s*(?:шт\.?\s*)?(?:раковин\w*|рак\.?|умывальн\w*|умыв\.?)|(?:раковин\w*|рак\.?|умывальн\w*|умыв\.?)\s*(?:-|:|×|x)?\s*(\d{1,2}))/gi }
     ];
 
     let matchedPhrase = false;
@@ -724,9 +724,11 @@ export async function extractExplicationFromPdfBuffer(arrayBuffer) {
     clusteredLayers.sanitary_sink.length;
 
   const floorInfo = {
-    floorCode: detectedFloor || '-5',
-    name: detectedFloor ? `Подземный ${detectedFloor} этаж (отм. ${detectedElevation ?? '-18.600'} м)` : 'Подземный этаж',
-    elevation: detectedElevation ?? -18.600,
+    floorCode: detectedFloor,
+    name: detectedFloor
+      ? `${Number(detectedFloor) < 0 ? 'Подземный' : 'Надземный'} ${detectedFloor} этаж${detectedElevation !== null ? ` (отм. ${detectedElevation.toFixed(3)} м)` : ''}`
+      : 'План этажа (номер не распознан)',
+    elevation: detectedElevation,
     height: detectedHeight,
     detectedLayers: Object.values(ocgNamesByObjId),
     layerStats: {
@@ -811,6 +813,7 @@ export async function extractExplicationFromPdfBuffer(arrayBuffer) {
       rawName: nameParts.join(' '),
       fireCategory: fireCat,
       area: +area.toFixed(2),
+      areaSource: 'explication',
       height: floorInfo.height,
       cadX: pt ? pt.x : null,
       cadY: pt ? pt.y : null,

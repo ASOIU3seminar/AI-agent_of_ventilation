@@ -5,7 +5,7 @@
     "frontend"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace=hvac-frontend",
+    "dev": "cd frontend && vite --host 0.0.0.0 --port 3000",
     "build": "npm run build --workspace=hvac-frontend",
     "preview": "npm run preview --workspace=hvac-frontend",
     "lint": "npm run lint --workspace=hvac-frontend",
@@ -24,5 +24,8 @@
   },
   "devDependencies": {
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "optionalDependencies": {
+    "@rollup/rollup-win32-x64-msvc": "^4.69.1"
   }
 }

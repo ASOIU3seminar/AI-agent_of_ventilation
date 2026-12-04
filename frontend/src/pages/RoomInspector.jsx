@@ -40,6 +40,12 @@ export function RoomInspector({
   const vStatus = selectedRoom?.verificationStatus || 'pending';
   const variants = selectedRoom?.calculationVariants || [];
   const normSources = selectedRoom?.normSources || [];
+  const areaSourceLabel = {
+    explication: 'Экспликация PDF',
+    plan: 'Подпись на плане',
+    manual: 'Ручная правка инженера',
+    estimated: 'Оценка по геометрии — требует подтверждения'
+  }[selectedRoom?.areaSource] || 'Источник не указан — проверьте по экспликации';
 
   const auditStyle = selectedRoom?.auditStatus === 'critical'
     ? { cls: 'bg-red-50 text-red-800 border-red-200', icon: XCircle, text: 'Критично' }
@@ -75,6 +81,9 @@ export function RoomInspector({
               <span>H = {selectedRoom.height} м</span>
               <span>·</span>
               <span>V = {selectedRoom.volume} м³</span>
+            </div>
+            <div className={`mt-2 text-[11px] ${selectedRoom.areaSource === 'estimated' || !selectedRoom.areaSource ? 'text-amber-700' : 'text-slate-500'}`}>
+              Источник площади: <span className="font-semibold">{areaSourceLabel}</span>
             </div>
           </div>
 
@@ -471,10 +480,14 @@ export function RoomInspector({
                         <input type="number" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.showers ?? 0} onChange={(e) => onUpdateRoom('showers', parseInt(e.target.value, 10) || 0)} />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-slate-500">Раковины (20 м³/ч)</label>
+                        <label className="block text-[10px] text-slate-500">Раковины (распознано)</label>
                         <input type="number" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.sinks ?? 0} onChange={(e) => onUpdateRoom('sinks', parseInt(e.target.value, 10) || 0)} />
                       </div>
                     </div>
+                    <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700">
+                      <input type="checkbox" checked={!!selectedRoom.includeSinkExhaust} onChange={(e) => onUpdateRoom('includeSinkExhaust', e.target.checked)} className="rounded accent-sky-700" />
+                      <span>Отдельно учитывать 20 м³/ч на раковину (проектное допущение)</span>
+                    </label>
                     <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700">
                       <input type="checkbox" checked={!!selectedRoom.enforceSanitaryMinK} onChange={(e) => onUpdateRoom('enforceSanitaryMinK', e.target.checked)} className="rounded accent-sky-700" />
                       <span>Контроль мин. кратности (K≥3 / K≥5 душ.)</span>
@@ -484,7 +497,7 @@ export function RoomInspector({
 
                 {isOffice && !selectedRoom.useManualRates && (
                   <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="font-semibold text-[11px] text-slate-800">Люди и окна (СП 60 прил. Ж)</div>
+                    <div className="font-semibold text-[11px] text-slate-800">Люди и окна (СП 60 прил. В)</div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[10px] text-slate-500">Сотрудники (чел.)</label>
@@ -507,18 +520,37 @@ export function RoomInspector({
                 )}
 
                 {isParking && !selectedRoom.useManualRates && (
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="font-semibold text-[11px] text-slate-800">Режим автостоянки (СП 113.13330)</div>
-                    <select value={selectedRoom.parkingCalcMode || 'spaces'} onChange={(e) => onUpdateRoom('parkingCalcMode', e.target.value)} className="w-full bg-white border border-slate-300 rounded px-2 py-1 text-xs">
-                      <option value="spaces">По м/м (150 м³/ч/м·м, min K=2.0)</option>
-                      <option value="k3">Средняя кратность (K=2.4 / 3.0)</option>
-                      <option value="k5">Пиковая кратность (K=4.0 / 5.0)</option>
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="font-semibold text-[11px] text-slate-800">Автостоянка: CO и машиноместа (СП 113.13330.2023)</div>
+                    <select value={selectedRoom.parkingCalcMode || 'co'} onChange={(e) => onUpdateRoom('parkingCalcMode', e.target.value)} className="w-full bg-white border border-slate-300 rounded px-2 py-1 text-xs">
+                      <option value="co">Основной: CO + проверка N×150</option>
+                      <option value="spaces">Сравнение: только N×150</option>
+                      <option value="k3">Сравнение: Kвыт=3.0</option>
+                      <option value="k5">Сравнение: Kвыт=5.0</option>
                     </select>
-                    {selectedRoom.parkingCalcMode === 'spaces' && (
+                    {(selectedRoom.parkingCalcMode || 'co') === 'co' || selectedRoom.parkingCalcMode === 'spaces' ? (
                       <div>
-                        <label className="block text-[10px] text-slate-500">Машиноместа (шт.)</label>
+                        <label className="block text-[10px] text-slate-500">Машиноместа N (шт.)</label>
                         <input type="number" min="1" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingSpaces || 1} onChange={(e) => onUpdateRoom('parkingSpaces', parseInt(e.target.value, 10) || 1)} />
                       </div>
+                    ) : null}
+                    {(selectedRoom.parkingCalcMode || 'co') === 'co' && (
+                      <>
+                        <div className="p-2 rounded-md bg-white border border-slate-200 text-[11px] text-slate-700 font-mono">
+                          Въезды: {selectedRoom.parkingCo?.entries.toFixed(2)} авт/ч · Выезды: {selectedRoom.parkingCo?.exits.toFixed(2)} авт/ч<br />
+                          LCO: {selectedRoom.parkingCo?.byCo} м³/ч · N×150: {selectedRoom.parkingCo?.bySpaces} м³/ч
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div><label className="block text-[10px] text-slate-500">q (г/км)</label><input type="number" step="0.1" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.emissionGPerKm ?? 20.8} onChange={(e) => onUpdateRoom('parkingCoEmissionGPerKm', parseFloat(e.target.value) || 0)} /></div>
+                          <div><label className="block text-[10px] text-slate-500">Kc двигателя</label><input type="number" step="0.1" min="0.1" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.engineCoefficient ?? 1.4} onChange={(e) => onUpdateRoom('parkingEngineCoefficient', parseFloat(e.target.value) || 1.4)} /></div>
+                          <div><label className="block text-[10px] text-slate-500">Пробег въезда (км)</label><input type="number" step="0.05" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.entryDistanceKm ?? 0.25} onChange={(e) => onUpdateRoom('parkingEntryDistanceKm', parseFloat(e.target.value) || 0)} /></div>
+                          <div><label className="block text-[10px] text-slate-500">Пробег выезда (км)</label><input type="number" step="0.05" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.exitDistanceKm ?? 0.7} onChange={(e) => onUpdateRoom('parkingExitDistanceKm', parseFloat(e.target.value) || 0)} /></div>
+                          <div><label className="block text-[10px] text-slate-500">CO снаружи (мг/м³)</label><input type="number" step="0.5" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.outdoorCoMgM3 ?? 0} onChange={(e) => onUpdateRoom('parkingOutdoorCoMgM3', parseFloat(e.target.value) || 0)} /></div>
+                          <div><label className="block text-[10px] text-slate-500">CO внутри (мг/м³)</label><input type="number" step="1" min="0.1" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.indoorCoMgM3 ?? 20} onChange={(e) => onUpdateRoom('parkingIndoorCoMgM3', parseFloat(e.target.value) || 20)} /></div>
+                        </div>
+                        <p className="text-[10px] text-slate-500 leading-relaxed">Допущения 2 % въездов и 8 % выездов в час, t=1 ч. Минимум на машиноместо можно изменить полем ниже.</p>
+                        <div><label className="block text-[10px] text-slate-500">Проверочный минимум (м³/ч на м/м)</label><input type="number" step="10" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.parkingCo?.minFlowPerSpace ?? 150} onChange={(e) => onUpdateRoom('parkingMinFlowPerSpace', parseFloat(e.target.value) || 0)} /></div>
+                      </>
                     )}
                   </div>
                 )}

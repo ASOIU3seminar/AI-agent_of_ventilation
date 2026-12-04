@@ -22,7 +22,7 @@ export function Sidebar({
   flaggedCount,
   floorsCount,
   systemsCount,
-  historyCount,
+  projectsCount,
   activeFloor,
   currentNetHeight
 }) {
@@ -57,10 +57,10 @@ export function Sidebar({
     },
     {
       id: 'history',
-      label: 'История и ГОСТ/СП',
-      title: 'История запросов ИИ и документы нормативов ГОСТ и СП',
+      label: 'Проекты и нормативы',
+      title: 'Сохраненные проекты и документы нормативов ГОСТ и СП',
       icon: BookOpenCheck,
-      meta: `${historyCount}`
+      meta: `${projectsCount}`
     }
   ];
 

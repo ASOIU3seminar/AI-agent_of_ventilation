@@ -1,25 +1,22 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import axios from 'axios';
 
-// Компоненты разметки, KPI и PWA
 import { Sidebar } from './components/layout/Sidebar.jsx';
 import { Header } from './components/layout/Header.jsx';
 import { KpiCards } from './components/kpi/KpiCards.jsx';
 import { AlertBanner } from './components/common/AlertBanner.jsx';
 import { OfflineIndicator } from './components/common/OfflineIndicator.jsx';
-
-// Страницы модулей
 import { MapPage } from './pages/MapPage.jsx';
 import { FloorsPage } from './pages/FloorsPage.jsx';
 import { ExplicationPage } from './pages/ExplicationPage.jsx';
 import { EstimatePage } from './pages/EstimatePage.jsx';
 import { HistoryAndNormsPage } from './pages/HistoryAndNormsPage.jsx';
 
-// Утилиты, нормативный движок и журнал истории
 import { calcNetHeight } from './utils/elevations.js';
 import { evaluateRoomNorms, auditFloorVentilation } from './utils/normsEngine.js';
 import { buildHvacEstimate } from './utils/estimateCalc.js';
 import { extractExplicationFromPdfBuffer } from './utils/pdfParser.js';
+import { extractRoomMarkersFromPdfBuffer } from './utils/pdfPlan.js';
 import { exportHovsToExcel } from './utils/exportExcel.js';
 import { generateDemoRoomsForFloor } from './constants/mockData.js';
 import {
@@ -31,45 +28,42 @@ import {
   pickPreferredModel
 } from './utils/localLlmClient.js';
 import {
-  loadHistory,
-  appendHistoryEntry,
-  deleteHistoryEntry,
-  clearHistory,
   loadCustomNormatives,
   saveCustomNormative,
   deleteCustomNormative
 } from './utils/historyStore.js';
+import {
+  arrayBufferToBase64,
+  listProjects,
+  getLastProject,
+  getProject,
+  saveProject,
+  deleteProject
+} from './utils/projectStore.js';
+import {
+  createEmptyFloor,
+  createProject,
+  addPdfFloor,
+  updateFloorRooms,
+  selectProjectRoom,
+  hasProjectContent
+} from './utils/projectModel.js';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/hvac';
 
 export function App() {
-  const [cadFile, setCadFile] = useState(null);
+  const [project, setProject] = useState(() => createProject());
+  const [projects, setProjects] = useState([]);
+  const [storageReady, setStorageReady] = useState(false);
+  const [projectSaveState, setProjectSaveState] = useState('idle');
   const [activeTab, setActiveTab] = useState('map');
   const [historySubSection, setHistorySubSection] = useState('history');
   const [highlightedNormCode, setHighlightedNormCode] = useState('');
-
-  // Поэтапное управление этажами
-  const [floors, setFloors] = useState([
-    { id: 'f-1', code: '1', name: '1-й этаж (Вестибюль / Офисы)', elevationBottom: 0.000, elevationTop: 3.600, height: 3.600 }
-  ]);
-  const [activeFloorId, setActiveFloorId] = useState('f-1');
-
-  // Сворачивание сайдбара
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-
-  // Комнаты и выбор
-  const [rawRooms, setRawRooms] = useState([]);
-  const [selectedId, setSelectedId] = useState(null);
-
-  // Журнал истории запросов и пользовательские нормативы
-  const [historyEntries, setHistoryEntries] = useState(() => loadHistory());
   const [customNormatives, setCustomNormatives] = useState(() => loadCustomNormatives());
-
-  // Статусные сообщения
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Локальная LLM (Ollama)
   const [llmConfig, setLlmConfig] = useState(() => loadLlmConfig());
   const [llmStatus, setLlmStatus] = useState({
     connected: false,
@@ -81,9 +75,57 @@ export function App() {
     error: ''
   });
 
-  const logHistory = useCallback((entry) => {
-    setHistoryEntries(appendHistoryEntry(entry));
+  const floors = project.floors;
+  const activeFloorId = project.activeFloorId;
+  const activeFloor = floors.find(f => f.id === activeFloorId) || floors[0];
+  const rawRooms = activeFloor?.rooms || [];
+  const selectedId = activeFloor?.selectedRoomId || null;
+  const cadFile = activeFloor?.plan ? { name: activeFloor.plan.fileName } : null;
+  const currentNetHeight = calcNetHeight(activeFloor);
+
+  const setActiveFloorId = useCallback((floorId) => {
+    setProject(prev => ({ ...prev, activeFloorId: floorId }));
   }, []);
+
+  const setSelectedId = useCallback((roomId) => {
+    setProject(prev => selectProjectRoom(prev, prev.activeFloorId, roomId));
+  }, []);
+
+  const updateActiveRooms = useCallback((roomsOrUpdater, selectedRoomId) => {
+    setProject(prev => updateFloorRooms(prev, prev.activeFloorId, roomsOrUpdater, selectedRoomId));
+  }, []);
+
+  const refreshProjects = useCallback(async () => {
+    setProjects(await listProjects());
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getLastProject().then(saved => {
+      if (active && saved) setProject(saved);
+    }).catch(() => {}).finally(async () => {
+      if (!active) return;
+      await refreshProjects();
+      if (active) setStorageReady(true);
+    });
+    return () => { active = false; };
+  }, [refreshProjects]);
+
+  useEffect(() => {
+    if (!storageReady || !hasProjectContent(project)) return undefined;
+    setProjectSaveState('saving');
+    const timer = setTimeout(async () => {
+      try {
+        await saveProject(project);
+        await refreshProjects();
+        setProjectSaveState('saved');
+      } catch {
+        setProjectSaveState('error');
+        setError('Не удалось сохранить проект в локальной базе. Проверьте свободное место и разрешения браузера.');
+      }
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [project, storageReady, refreshProjects]);
 
   const handleCheckLlm = useCallback(async (endpointOverride) => {
     const targetEndpoint = typeof endpointOverride === 'string' ? endpointOverride : llmConfig.endpoint;
@@ -108,9 +150,7 @@ export function App() {
     return res;
   }, [llmConfig.endpoint, llmConfig.model]);
 
-  useEffect(() => {
-    handleCheckLlm();
-  }, []);
+  useEffect(() => { handleCheckLlm(); }, []);
 
   const handleUpdateLlmConfig = (patch) => {
     setLlmConfig(prev => {
@@ -120,69 +160,53 @@ export function App() {
     });
   };
 
-  const activeFloor = floors.find(f => f.id === activeFloorId) || floors[0];
-  const currentNetHeight = calcNetHeight(activeFloor);
-
-  // Реактивный пересчет комнат, кратностей и условий при изменении высот или параметров
-  const rooms = useMemo(() => {
-    return rawRooms.map(r => evaluateRoomNorms(r, r.customHeight || currentNetHeight));
-  }, [rawRooms, currentNetHeight]);
-
+  const rooms = useMemo(
+    () => rawRooms.map(room => evaluateRoomNorms(room, room.customHeight || currentNetHeight)),
+    [rawRooms, currentNetHeight]
+  );
   const floorAudit = useMemo(() => auditFloorVentilation(rooms), [rooms]);
   const estimate = useMemo(() => buildHvacEstimate(rooms), [rooms]);
+  const verifiedCount = useMemo(() => rooms.filter(r => r.verificationStatus === 'verified').length, [rooms]);
+  const flaggedCount = useMemo(() => rooms.filter(r => r.verificationStatus === 'flagged').length, [rooms]);
 
-  const verifiedCount = useMemo(
-    () => rooms.filter(r => r.verificationStatus === 'verified').length,
-    [rooms]
-  );
-  const flaggedCount = useMemo(
-    () => rooms.filter(r => r.verificationStatus === 'flagged').length,
-    [rooms]
-  );
-
-  // Управление этажами
   const handleUpdateFloor = (floorId, field, value) => {
-    setFloors(prev => prev.map(f => (f.id === floorId ? { ...f, [field]: value } : f)));
+    setProject(prev => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      floors: prev.floors.map(floor => floor.id === floorId ? { ...floor, [field]: value } : floor)
+    }));
   };
 
   const handleAddFloorAbove = () => {
-    const sorted = [...floors].sort((a, b) => b.elevationTop - a.elevationTop);
-    const topFloor = sorted[0];
-    const bot = topFloor ? topFloor.elevationTop : 0;
-    const top = +(bot + 3.3).toFixed(3);
+    const topFloor = [...floors].sort((a, b) => b.elevationTop - a.elevationTop)[0];
+    const bottom = topFloor ? topFloor.elevationTop : 0;
+    const top = +(bottom + 3.3).toFixed(3);
     const nextNum = floors.length + 1;
-
-    const newFloor = {
-      id: `f-${Date.now()}`,
+    const newFloor = createEmptyFloor({
       code: String(nextNum),
       name: `${nextNum}-й этаж`,
-      elevationBottom: bot,
+      elevationBottom: bottom,
       elevationTop: top,
-      height: 3.300
-    };
-    setFloors(prev => [...prev, newFloor]);
-    setActiveFloorId(newFloor.id);
-    setSuccessMsg(`Добавлен уровень «${newFloor.name}» (отм. ${bot} .. +${top} м, чистая высота Δh = ${newFloor.height} м).`);
+      height: 3.3
+    });
+    setProject(prev => ({ ...prev, floors: [...prev.floors, newFloor], activeFloorId: newFloor.id, updatedAt: new Date().toISOString() }));
+    setSuccessMsg(`Добавлен уровень «${newFloor.name}». Для него можно загрузить отдельный PDF.`);
   };
 
   const handleAddFloorBelow = () => {
-    const sorted = [...floors].sort((a, b) => a.elevationBottom - b.elevationBottom);
-    const botFloor = sorted[0];
-    const top = botFloor ? botFloor.elevationBottom : 0;
-    const bot = +(top - 3.6).toFixed(3);
+    const bottomFloor = [...floors].sort((a, b) => a.elevationBottom - b.elevationBottom)[0];
+    const top = bottomFloor ? bottomFloor.elevationBottom : 0;
+    const bottom = +(top - 3.6).toFixed(3);
     const countUnderground = floors.filter(f => f.elevationBottom < 0).length + 1;
-
-    const newFloor = {
-      id: `f-b-${Date.now()}`,
+    const newFloor = createEmptyFloor({
       code: `-${countUnderground}`,
       name: `Подземный -${countUnderground} этаж (Паркинг)`,
-      elevationBottom: bot,
+      elevationBottom: bottom,
       elevationTop: top,
-      height: 3.600
-    };
-    setFloors(prev => [newFloor, ...prev]);
-    setActiveFloorId(newFloor.id);
-    setSuccessMsg(`Добавлен подземный уровень «${newFloor.name}» (отм. ${bot} .. ${top} м, чистая высота Δh = ${newFloor.height} м).`);
+      height: 3.6
+    });
+    setProject(prev => ({ ...prev, floors: [newFloor, ...prev.floors], activeFloorId: newFloor.id, updatedAt: new Date().toISOString() }));
+    setSuccessMsg(`Добавлен уровень «${newFloor.name}». Для него можно загрузить отдельный PDF.`);
   };
 
   const handleDeleteFloor = (floorId) => {
@@ -191,46 +215,25 @@ export function App() {
       return;
     }
     const filtered = floors.filter(f => f.id !== floorId);
-    setFloors(filtered);
-    if (activeFloorId === floorId) {
-      setActiveFloorId(filtered[0].id);
-    }
-    setSuccessMsg('Уровень здания удален.');
-  };
-
-  // Загрузка демо-плана
-  const handleLoadDemoRooms = () => {
-    const demo = generateDemoRoomsForFloor(activeFloor).map(r => ({
-      ...r,
-      verificationStatus: 'pending'
+    setProject(prev => ({
+      ...prev,
+      floors: filtered,
+      activeFloorId: prev.activeFloorId === floorId ? filtered[0].id : prev.activeFloorId,
+      updatedAt: new Date().toISOString()
     }));
-    const evaluated = demo.map(r => evaluateRoomNorms(r, currentNetHeight));
-    const audit = auditFloorVentilation(evaluated);
-
-    setRawRooms(demo);
-    setSelectedId(demo[0].roomId);
-    setError('');
-    setSuccessMsg(`Загружен демонстрационный план «${activeFloor.name}» (${demo.length} помещений). Выберите помещение на плане для проверки расчета ИИ.`);
-
-    logHistory({
-      type: 'demo_load',
-      title: `Демонстрационный расчет ИИ: ${activeFloor.name}`,
-      status: 'success',
-      source: 'Движок СП 60.13330',
-      floorName: activeFloor.name,
-      roomsCount: demo.length,
-      totalSupply: audit.generalSupply,
-      totalExhaust: audit.generalExhaust,
-      summary: `Сформированы расчеты для ${demo.length} типовых помещений (Δh = ${currentNetHeight} м) для верификации пользователем.`
-    });
+    setSuccessMsg('Этаж, его план и расчёты удалены из проекта.');
   };
 
-  // Запуск анализа помещений через локальную LLM (Ollama) с фолбэком на CAD-слои плана
-  const runLlmAnalysis = async (targetRooms, floorObj) => {
-    if (!targetRooms || targetRooms.length === 0) return;
+  const handleLoadDemoRooms = () => {
+    const demo = generateDemoRoomsForFloor(activeFloor).map(room => ({ ...room, verificationStatus: 'pending' }));
+    updateActiveRooms(demo, demo[0]?.roomId || null);
     setError('');
-    setLlmStatus(prev => ({ ...prev, analyzing: true, progress: `0/${targetRooms.length}` }));
+    setSuccessMsg(`Загружен демонстрационный план «${activeFloor.name}» (${demo.length} помещений).`);
+  };
 
+  const runLlmAnalysis = async (targetRooms, floorObj) => {
+    if (!targetRooms?.length || !floorObj?.id) return false;
+    setLlmStatus(prev => ({ ...prev, analyzing: true, progress: `0/${targetRooms.length}`, error: '' }));
     try {
       const res = await analyzeRoomsWithLocalLlm({
         rooms: targetRooms,
@@ -238,239 +241,136 @@ export function App() {
         config: llmConfig,
         onProgress: ({ processed, total, model }) => {
           setLlmStatus(prev => ({ ...prev, progress: `${processed}/${total}`, connected: true, error: '' }));
-          if (model && model !== llmConfig.model) {
-            handleUpdateLlmConfig({ model });
-          }
+          if (model && model !== llmConfig.model) handleUpdateLlmConfig({ model });
         }
       });
-      setRawRooms(res.rooms);
-      const evaluated = res.rooms.map(r => evaluateRoomNorms(r, r.customHeight || currentNetHeight));
-      const audit = auditFloorVentilation(evaluated);
+      setProject(prev => updateFloorRooms(prev, floorObj.id, res.rooms));
       setLlmStatus(prev => ({ ...prev, analyzing: false, connected: true, progress: '', error: '' }));
-      setSuccessMsg(
-        `Локальный ИИ-агент (${res.model}) проанализировал ${res.analyzedCount} помещений. Проверьте выводы в инспекторе.`
-      );
-      logHistory({
-        type: 'llm_analysis',
-        title: `Анализ помещений локальной LLM (${res.model})`,
-        status: 'success',
-        source: 'Ollama LLM',
-        model: res.model,
-        floorName: floorObj?.name || activeFloor?.name || '',
-        fileName: cadFile?.name || '',
-        roomsCount: res.analyzedCount,
-        totalSupply: audit.generalSupply,
-        totalExhaust: audit.generalExhaust,
-        summary: `ИИ-агент определил категории, приборы, окна и кратности для ${res.analyzedCount} помещений.`,
-        details: evaluated.slice(0, 12).map(r => ({
-          number: r.number,
-          name: r.rawName,
-          norm: r.normCode,
-          supply: r.requiredSupplyAir,
-          exhaust: r.requiredExhaustAir,
-          reasoning: r.llmReasoning || r.conditionsSummary
-        }))
-      });
+      setSuccessMsg(`Расчёт по СП готов. Локальный ИИ (${res.model}) дополнительно проверил ${res.analyzedCount} помещений этажа «${floorObj.name}».`);
+      return true;
     } catch (err) {
       const fallbackRooms = applyPlanEvidenceFallback(targetRooms);
-      const evaluated = fallbackRooms.map(r => evaluateRoomNorms(r, r.customHeight || currentNetHeight));
-      const audit = auditFloorVentilation(evaluated);
-      setRawRooms(fallbackRooms);
-      setLlmStatus(prev => ({
-        ...prev,
-        analyzing: false,
-        connected: false,
-        progress: '',
-        error: err.message
-      }));
-      const hasLayers = fallbackRooms.some(r => r.planEvidence?.hasVectorLayers);
-      setError(
-        `Локальная Ollama недоступна (${err.message}). ${hasLayers ? 'Применен резервный разбор векторных OCG-слоев PDF — проверьте выводы в инспекторе.' : 'Запустите ollama serve локально или проверьте базовый расчет СП.'}`
-      );
-      logHistory({
-        type: 'llm_analysis',
-        title: 'Запрос к локальной LLM (резервный режим OCG)',
-        status: 'warning',
-        source: hasLayers ? 'OCG-слои PDF' : 'Базовый СП 60.13330',
-        model: llmConfig.model,
-        floorName: floorObj?.name || activeFloor?.name || '',
-        fileName: cadFile?.name || '',
-        roomsCount: fallbackRooms.length,
-        totalSupply: audit.generalSupply,
-        totalExhaust: audit.generalExhaust,
-        summary: `Ollama недоступна (${err.message}). Выполнен детерминированный разбор по СП и OCG-слоям чертежа.`
-      });
+      setProject(prev => updateFloorRooms(prev, floorObj.id, fallbackRooms));
+      setLlmStatus(prev => ({ ...prev, analyzing: false, connected: false, progress: '', error: err.message }));
+      return false;
     }
   };
 
-  // Загрузка PDF чертежа
-  const handlePdfSelect = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setCadFile(file);
+  const handlePdfSelect = async (event) => {
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
     setError('');
-    setSuccessMsg('');
+    setSuccessMsg(`Начат анализ ${files.length} PDF. Расчёт по СП выполняется сразу для каждого этажа.`);
 
-    try {
-      const buffer = await file.arrayBuffer();
-      const extracted = await extractExplicationFromPdfBuffer(buffer);
-      const floorInfo = extracted.floorInfo;
+    let workingProject = project;
+    let connectionPromise = null;
+    const errors = [];
+    let processed = 0;
+    let roomsTotal = 0;
 
-      if (floorInfo) {
-        setFloors(prev => {
-          const existing = prev.find(f => f.code === floorInfo.floorCode || Math.abs(f.elevationBottom - floorInfo.elevation) < 0.2);
-          if (existing) {
-            return prev.map(f => f.id === existing.id ? { ...f, height: floorInfo.height, name: floorInfo.name, elevationBottom: floorInfo.elevation } : f);
+    for (const file of files) {
+      try {
+        const buffer = await file.arrayBuffer();
+        const pdfBase64 = arrayBufferToBase64(buffer);
+        const extracted = await extractExplicationFromPdfBuffer(buffer.slice(0));
+        const floorInfo = extracted.floorInfo;
+        let sourceRooms = extracted;
+
+        if (sourceRooms.length === 0) {
+          const formData = new FormData();
+          formData.append('cadFile', file);
+          try {
+            const response = await axios.post(`${API_BASE}/analyze`, formData, { timeout: 3000 });
+            if (Array.isArray(response.data?.rooms) && response.data.rooms.length > 0) {
+              sourceRooms = response.data.rooms;
+            }
+          } catch {}
+        }
+
+        let markedRooms = sourceRooms;
+        if (sourceRooms.length > 0) {
+          try {
+            markedRooms = await extractRoomMarkersFromPdfBuffer(buffer.slice(0), sourceRooms, 1);
+          } catch {
+            markedRooms = sourceRooms;
           }
-          const newF = {
-            id: `floor-${floorInfo.floorCode}`,
-            code: floorInfo.floorCode,
-            name: floorInfo.name,
-            elevationBottom: floorInfo.elevation,
-            elevationTop: +(floorInfo.elevation + floorInfo.height).toFixed(3),
-            height: floorInfo.height
-          };
-          return [newF, ...prev];
-        });
-        setActiveFloorId(`floor-${floorInfo.floorCode}`);
-      }
+        }
 
-      if (extracted && extracted.length > 0) {
-        const enriched = applyPlanEvidenceFallback(extracted).map(r => ({
-          ...r,
+        const enriched = applyPlanEvidenceFallback(markedRooms).map(room => ({
+          ...room,
+          areaSource: room.areaSource || 'explication',
           verificationStatus: 'pending'
         }));
-        const h = floorInfo?.height || currentNetHeight;
-        const evaluated = enriched.map(r => evaluateRoomNorms(r, r.customHeight || h));
-        const audit = auditFloorVentilation(evaluated);
-
-        setRawRooms(enriched);
-        setSelectedId(enriched[0].roomId);
+        const added = addPdfFloor(workingProject, {
+          floorInfo,
+          fileName: file.name,
+          pdfBase64,
+          rooms: enriched
+        });
+        workingProject = added.project;
+        setProject(workingProject);
+        processed += 1;
+        roomsTotal += enriched.length;
 
         const stats = floorInfo?.layerStats;
         const layerSummary = stats
           ? ` Слои PDF: санприборы ${stats.sanitary}, мебель ${stats.furniture}, парковка ${stats.parking}, окна ${stats.windows}.`
           : '';
-        setSuccessMsg(
-          `Загружен чертеж «${file.name}» (${floorInfo?.name || 'План этажа'}). Извлечено ${enriched.length} помещений, Δh = ${h} м.${layerSummary}`
+        setSuccessMsg(enriched.length > 0
+          ? `«${file.name}»: найдено ${enriched.length} помещений, расчёт притока и вытяжки уже готов.${layerSummary}`
+          : `«${file.name}»: план сохранён, но читаемая экспликация не найдена. Демонстрационные помещения не подставлялись.`
         );
 
-        logHistory({
-          type: 'pdf_upload',
-          title: `Разбор чертежа PDF: ${file.name}`,
-          status: 'success',
-          source: 'PDF + OCG-экстрактор',
-          floorName: floorInfo?.name || activeFloor?.name || '',
-          fileName: file.name,
-          roomsCount: enriched.length,
-          totalSupply: audit.generalSupply,
-          totalExhaust: audit.generalExhaust,
-          summary: `Извлечено ${enriched.length} помещений (Δh = ${h} м).${layerSummary}`,
-          details: stats || null
-        });
-
-        if (llmConfig.autoAnalyzeOnUpload) {
-          const conn = await handleCheckLlm();
-          if (conn.connected) {
-            await runLlmAnalysis(enriched, floorInfo || activeFloor);
-          }
+        if (enriched.length > 0) {
+          connectionPromise ||= handleCheckLlm();
+          const connection = await connectionPromise;
+          if (connection.connected) await runLlmAnalysis(enriched, added.floor);
         }
-      } else {
-        const fd = new FormData();
-        fd.append('cadFile', file);
-        try {
-          const res = await axios.post(`${API_BASE}/analyze`, fd, { timeout: 3000 });
-          const backendRooms = res.data?.rooms || [];
-          if (backendRooms.length > 0) {
-            setRawRooms(backendRooms);
-            setSelectedId(backendRooms[0].roomId);
-            setSuccessMsg(`Распознано через CAD-экстрактор: ${backendRooms.length} помещений.`);
-            return;
-          }
-        } catch {}
-
-        const demo = generateDemoRoomsForFloor(activeFloor);
-        setRawRooms(demo);
-        setSelectedId(demo[0].roomId);
-        setSuccessMsg(`В файле «${file.name}» не найдена таблица экспликации — загружен типовой план (${demo.length} помещений).`);
+      } catch (err) {
+        console.error('PDF Parse Error:', err);
+        errors.push(`${file.name}: ${err.message}`);
       }
-    } catch (err) {
-      console.error('PDF Parse Error:', err);
-      setError(`Ошибка парсинга PDF: ${err.message}`);
-      logHistory({
-        type: 'pdf_upload',
-        title: `Ошибка чтения PDF: ${file.name}`,
-        status: 'error',
-        source: 'PDF-парсер',
-        fileName: file.name,
-        summary: err.message
-      });
+    }
+
+    setProject(prev => ({ ...prev, activeFloorId: workingProject.activeFloorId }));
+    if (errors.length) setError(`Некоторые файлы не обработаны. ${errors.join(' | ')}`);
+    if (processed > 0) {
+      setSuccessMsg(`Готово: ${processed} план(ов), ${roomsTotal} помещений. Все этапы расчёта и исходные PDF сохранены в проекте «${workingProject.name}».`);
     }
   };
 
   const handleUpdateRoom = (roomId, field, value) => {
-    setRawRooms(prev =>
-      prev.map(r => {
-        if (r.roomId !== roomId) return r;
-        if (field === 'height') return { ...r, height: value, customHeight: value, isOverridden: true };
-        if (field === 'rawName') return { ...r, rawName: value, normalizedType: value };
-        if (field === 'area') return { ...r, area: parseFloat(value) || r.area };
-        if (field === 'peopleCount') return { ...r, peopleCount: parseInt(value, 10) || 0 };
-        if (field === 'occupancyMode') return { ...r, occupancyMode: value, hasNaturalVentilation: value === 'natural' };
-        if (field === 'hasNaturalVentilation') return { ...r, hasNaturalVentilation: Boolean(value), occupancyMode: value ? 'natural' : 'permanent' };
-        if (field === 'ceilingHeightOverride') return { ...r, ceilingHeightOverride: parseFloat(value) || r.height };
-        return { ...r, [field]: value };
-      })
-    );
+    updateActiveRooms(prev => prev.map(room => {
+      if (room.roomId !== roomId) return room;
+      if (field === 'height') return { ...room, height: value, customHeight: value, isOverridden: true };
+      if (field === 'rawName') return { ...room, rawName: value, normalizedType: value };
+      if (field === 'area') return { ...room, area: parseFloat(value) || 0, areaSource: 'manual', isOverridden: true };
+      if (field === 'peopleCount') return { ...room, peopleCount: parseInt(value, 10) || 0 };
+      if (field === 'occupancyMode') return { ...room, occupancyMode: value, hasNaturalVentilation: value === 'natural' };
+      if (field === 'hasNaturalVentilation') return { ...room, hasNaturalVentilation: Boolean(value), occupancyMode: value ? 'natural' : 'permanent' };
+      if (field === 'ceilingHeightOverride') return { ...room, ceilingHeightOverride: parseFloat(value) || room.height };
+      return { ...room, [field]: value };
+    }));
   };
 
   const handleVerifyRoom = (roomId, status, noteOverride) => {
-    const target = rooms.find(r => r.roomId === roomId);
-    setRawRooms(prev =>
-      prev.map(r => {
-        if (r.roomId !== roomId) return r;
-        return {
-          ...r,
-          verificationStatus: status,
-          reviewerNote: noteOverride !== undefined ? noteOverride : r.reviewerNote
-        };
-      })
-    );
-
+    const target = rooms.find(room => room.roomId === roomId);
+    updateActiveRooms(prev => prev.map(room => room.roomId === roomId ? {
+      ...room,
+      verificationStatus: status,
+      reviewerNote: noteOverride !== undefined ? noteOverride : room.reviewerNote
+    } : room));
     if (target && (status === 'verified' || status === 'flagged')) {
-      const label = status === 'verified' ? 'Подтвержден расчет ИИ' : 'Отмечено расхождение в расчете ИИ';
       setError('');
-      setSuccessMsg(`${label} для помещения № ${target.number} («${target.rawName}»).`);
-      logHistory({
-        type: 'verification',
-        title: `${label}: № ${target.number}`,
-        status: status === 'verified' ? 'success' : 'warning',
-        source: 'Проверка инженером',
-        floorName: activeFloor?.name || '',
-        roomsCount: 1,
-        totalSupply: target.requiredSupplyAir,
-        totalExhaust: target.requiredExhaustAir,
-        summary: `${target.rawName} — ${target.normCode} (П=${target.requiredSupplyAir} / В=${target.requiredExhaustAir} м³/ч)${noteOverride ? `. Комментарий: ${noteOverride}` : ''}`
-      });
+      setSuccessMsg(`${status === 'verified' ? 'Подтверждён расчёт' : 'Отмечено расхождение'} для помещения № ${target.number} («${target.rawName}»). Правка сохранена в проекте.`);
     }
   };
 
   const handleVerifyAllRooms = () => {
-    if (rooms.length === 0) return;
-    setRawRooms(prev => prev.map(r => ({ ...r, verificationStatus: 'verified' })));
+    if (!rooms.length) return;
+    updateActiveRooms(prev => prev.map(room => ({ ...room, verificationStatus: 'verified' })));
     setError('');
-    setSuccessMsg(`Подтверждены расчеты ИИ для всех ${rooms.length} помещений этажа «${activeFloor?.name}».`);
-    logHistory({
-      type: 'verification',
-      title: `Массовое подтверждение расчетов ИИ (${rooms.length} пом.)`,
-      status: 'success',
-      source: 'Проверка инженером',
-      floorName: activeFloor?.name || '',
-      roomsCount: rooms.length,
-      totalSupply: floorAudit.generalSupply,
-      totalExhaust: floorAudit.generalExhaust,
-      summary: `Все ${rooms.length} помещений этажа отмечены как проверенные и соответствующие СП.`
-    });
+    setSuccessMsg(`Подтверждены расчёты для всех ${rooms.length} помещений этажа «${activeFloor.name}».`);
   };
 
   const handleOpenNormative = (normCode) => {
@@ -480,124 +380,112 @@ export function App() {
   };
 
   const handleAiValidateRoom = (roomId) => {
-    const target = rooms.find(r => r.roomId === roomId);
+    const target = rooms.find(room => room.roomId === roomId);
     if (!target) return;
     setError('');
-    setSuccessMsg(
-      `Сводка СП для № ${target.number} («${target.rawName}»): ${target.normCode}. Кратность Kпр=${target.supplyExchangeRate} / Kвыт=${target.exhaustExchangeRate} ч⁻¹ (${target.calculationMethod}). Приток ${target.requiredSupplyAir} м³/ч, вытяжка ${target.requiredExhaustAir} м³/ч.`
-    );
+    setSuccessMsg(`Сводка СП для № ${target.number} («${target.rawName}»): ${target.normCode}. Kпр=${target.supplyExchangeRate} / Kвыт=${target.exhaustExchangeRate} ч⁻¹. Приток ${target.requiredSupplyAir} м³/ч, вытяжка ${target.requiredExhaustAir} м³/ч.`);
   };
 
   const handleBalanceAir = () => {
     setError('');
-    setSuccessMsg(
-      `Общеобменный баланс этажа (без аварийного ПД): Приток ${floorAudit.generalSupply} м³/ч, Вытяжка ${floorAudit.generalExhaust} м³/ч (ΔL = ${floorAudit.generalBalance} м³/ч, ${floorAudit.imbalancePct}%). Аварийный ПД: ${floorAudit.smokeSupply} м³/ч.`
-    );
+    setSuccessMsg(`Общеобменный баланс этажа: приток ${floorAudit.generalSupply} м³/ч, вытяжка ${floorAudit.generalExhaust} м³/ч (ΔL=${floorAudit.generalBalance} м³/ч, ${floorAudit.imbalancePct}%). Аварийный ПД: ${floorAudit.smokeSupply} м³/ч.`);
   };
 
   const handleAutoCompensateMop = () => {
-    const baseRooms = rawRooms.map(r => evaluateRoomNorms({ ...r, compensatedSupplyAdd: 0 }, r.customHeight || currentNetHeight));
-    const baseSteady = baseRooms.filter(r => !r.isSmokeProtection);
-    const sup = baseSteady.reduce((s, r) => s + r.requiredSupplyAir, 0);
-    const exh = baseSteady.reduce((s, r) => s + r.requiredExhaustAir, 0);
-    const deficit = exh - sup;
-
-    const mopRooms = baseSteady.filter(r => r.categoryId === 'common' && !r.normalizedType.includes('Лестниц') && !r.normalizedType.includes('Тамбур входа'));
+    const baseRooms = rawRooms.map(room => evaluateRoomNorms({ ...room, compensatedSupplyAdd: 0 }, room.customHeight || currentNetHeight));
+    const baseSteady = baseRooms.filter(room => !room.isSmokeProtection);
+    const supply = baseSteady.reduce((sum, room) => sum + room.requiredSupplyAir, 0);
+    const exhaust = baseSteady.reduce((sum, room) => sum + room.requiredExhaustAir, 0);
+    const deficit = exhaust - supply;
+    const mopRooms = baseSteady.filter(room => room.categoryId === 'common' && !room.normalizedType.includes('Лестниц') && !room.normalizedType.includes('Тамбур входа'));
     if (deficit <= 0) {
       setError('');
       setSuccessMsg('Дефицита притока на этаже нет — дополнительная компенсация через МОП не требуется.');
       return;
     }
-    if (mopRooms.length === 0) {
+    if (!mopRooms.length) {
       setError('На этаже не найдено коридоров/холлов МОП для подачи компенсационного притока.');
       return;
     }
-
-    const totalMopArea = mopRooms.reduce((s, r) => s + Math.max(1, r.area), 0);
-    const mopIds = new Set(mopRooms.map(r => r.roomId));
-
-    setRawRooms(prev =>
-      prev.map(r => {
-        if (!mopIds.has(r.roomId)) return { ...r, compensatedSupplyAdd: 0 };
-        const share = Math.max(1, Number(r.area) || 1) / totalMopArea;
-        return { ...r, compensatedSupplyAdd: Math.round(deficit * share) };
-      })
-    );
+    const totalMopArea = mopRooms.reduce((sum, room) => sum + Math.max(1, room.area), 0);
+    const mopIds = new Set(mopRooms.map(room => room.roomId));
+    updateActiveRooms(prev => prev.map(room => {
+      if (!mopIds.has(room.roomId)) return { ...room, compensatedSupplyAdd: 0 };
+      const share = Math.max(1, Number(room.area) || 1) / totalMopArea;
+      return { ...room, compensatedSupplyAdd: Math.round(deficit * share) };
+    }));
     setError('');
     setSuccessMsg(`Дефицит ${deficit} м³/ч скомпенсирован подачей притока в зоны МОП (${mopRooms.length} пом.).`);
-    logHistory({
-      type: 'balance',
-      title: `Компенсация дефицита притока через МОП (+${deficit} м³/ч)`,
-      status: 'success',
-      source: 'Балансировщик СП 60.13330',
-      floorName: activeFloor?.name || '',
-      roomsCount: mopRooms.length,
-      totalSupply: sup + deficit,
-      totalExhaust: exh,
-      summary: `Распределен компенсационный приток +${deficit} м³/ч по ${mopRooms.length} коридорам/холлам пропорционально площади.`
-    });
   };
 
   const handleExportExcel = () => {
-    if (rooms.length === 0) {
+    if (!rooms.length) {
       setError('Сначала загрузите PDF-план или сформируйте перечень помещений.');
       return;
     }
-    exportHovsToExcel({
-      activeFloor,
-      currentNetHeight,
-      rooms,
-      estimate,
-      fileName: cadFile?.name
-    });
+    exportHovsToExcel({ activeFloor, currentNetHeight, rooms, estimate, fileName: cadFile?.name });
     setError('');
-    setSuccessMsg('Полная ведомость ХОВС (ГОСТ 21.602, кратности СП 60.13330 и смета ОВиК) выгружена в Excel.');
-    logHistory({
-      type: 'export',
-      title: `Экспорт ведомости ХОВС в Excel (${activeFloor?.name || 'Этаж'})`,
-      status: 'success',
-      source: 'ГОСТ 21.602 Экспорт',
-      floorName: activeFloor?.name || '',
-      fileName: cadFile?.name || '',
-      roomsCount: rooms.length,
-      totalSupply: floorAudit.generalSupply,
-      totalExhaust: floorAudit.generalExhaust,
-      summary: `Выгружено ${rooms.length} помещений (подтверждено: ${verifiedCount}, расхождений: ${flaggedCount}). Смета: ${estimate.grandTotal.toLocaleString('ru-RU')} ₽.`
-    });
+    setSuccessMsg('Ведомость ХОВС текущего этажа выгружена в Excel.');
   };
 
-  const totalArea = rooms.reduce((s, r) => s + r.area, 0).toFixed(2);
-  const totalVol = rooms.reduce((s, r) => s + r.volume, 0).toFixed(1);
-  const totalSupply = floorAudit.generalSupply;
-  const totalExhaust = floorAudit.generalExhaust;
+  const handleOpenProject = async (id) => {
+    if (hasProjectContent(project)) await saveProject(project);
+    const saved = await getProject(id);
+    if (!saved) {
+      setError('Сохранённый проект не найден. Возможно, локальная база браузера была очищена.');
+      await refreshProjects();
+      return;
+    }
+    setProject(saved);
+    setActiveTab('map');
+    setError('');
+    setSuccessMsg(`Проект «${saved.name}» восстановлен: планы, помещения, правки и результаты расчётов загружены.`);
+  };
+
+  const handleDeleteProject = async (id) => {
+    const target = projects.find(item => item.id === id);
+    if (!window.confirm(`Удалить проект «${target?.name || 'Без названия'}» вместе с локальными PDF и расчётами?`)) return;
+    await deleteProject(id);
+    if (project.id === id) setProject(createProject());
+    await refreshProjects();
+    setSuccessMsg('Проект удалён из локального хранилища.');
+  };
+
+  const handleNewProject = async () => {
+    if (hasProjectContent(project)) await saveProject(project);
+    setProject(createProject());
+    setActiveTab('map');
+    setHistorySubSection('history');
+    setError('');
+    setSuccessMsg('Создан новый пустой проект. Предыдущий проект сохранён и доступен в разделе «Проекты и нормативы».');
+    await refreshProjects();
+  };
+
+  const totalArea = rooms.reduce((sum, room) => sum + room.area, 0).toFixed(2);
+  const totalVol = rooms.reduce((sum, room) => sum + room.volume, 0).toFixed(1);
 
   return (
     <div className="min-h-screen flex w-full bg-white text-slate-900">
-      {/* 1. Навигационный сайдбар */}
       <Sidebar
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         activeTab={activeTab}
         onSelectTab={(tab) => {
           setActiveTab(tab);
-          if (tab === 'history') {
-            setHighlightedNormCode('');
-          }
+          if (tab === 'history') setHighlightedNormCode('');
         }}
         roomsCount={rooms.length}
         verifiedCount={verifiedCount}
         flaggedCount={flaggedCount}
         floorsCount={floors.length}
         systemsCount={estimate.systems.length}
-        historyCount={historyEntries.length}
+        projectsCount={projects.length}
         activeFloor={activeFloor}
         currentNetHeight={currentNetHeight}
       />
 
-      {/* 2. Основная белая рабочая область */}
       <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
         <OfflineIndicator />
-
         <Header
           activeFloorId={activeFloorId}
           onSelectFloorId={setActiveFloorId}
@@ -613,10 +501,10 @@ export function App() {
           onUpdateLlmConfig={handleUpdateLlmConfig}
           onCheckLlm={() => handleCheckLlm()}
           onAnalyzeWithLlm={() => runLlmAnalysis(rawRooms, activeFloor)}
+          projectName={project.name}
+          projectSaveState={projectSaveState}
         />
-
         <AlertBanner error={error} successMsg={successMsg} />
-
         <KpiCards
           roomsCount={rooms.length}
           verifiedCount={verifiedCount}
@@ -624,12 +512,11 @@ export function App() {
           currentNetHeight={currentNetHeight}
           totalArea={totalArea}
           totalVol={totalVol}
-          totalSupply={totalSupply}
-          totalExhaust={totalExhaust}
+          totalSupply={floorAudit.generalSupply}
+          totalExhaust={floorAudit.generalExhaust}
           grandTotal={estimate.grandTotal}
         />
 
-        {/* ВКЛАДКА 1: 2D-ПЛАН И ПРОВЕРКА РАСЧЕТОВ ИИ */}
         {activeTab === 'map' && (
           <MapPage
             rooms={rooms}
@@ -647,8 +534,6 @@ export function App() {
             onLoadDemoRooms={handleLoadDemoRooms}
           />
         )}
-
-        {/* ВКЛАДКА 2: ЭТАЖИ И ВЫСОТНЫЕ ОТМЕТКИ */}
         {activeTab === 'floors' && (
           <FloorsPage
             floors={floors}
@@ -660,16 +545,14 @@ export function App() {
             onDeleteFloor={handleDeleteFloor}
           />
         )}
-
-        {/* ВКЛАДКА 3: ЭКСПЛИКАЦИЯ И ПРОВЕРКА СП */}
         {activeTab === 'table' && (
           <ExplicationPage
             rooms={rooms}
             currentNetHeight={currentNetHeight}
             totalArea={totalArea}
             totalVol={totalVol}
-            totalSupply={totalSupply}
-            totalExhaust={totalExhaust}
+            totalSupply={floorAudit.generalSupply}
+            totalExhaust={floorAudit.generalExhaust}
             onSelectRoom={(id) => { setSelectedId(id); setActiveTab('map'); }}
             onVerifyRoom={handleVerifyRoom}
             onOpenNormative={handleOpenNormative}
@@ -677,31 +560,24 @@ export function App() {
             onAutoCompensateMop={handleAutoCompensateMop}
           />
         )}
-
-        {/* ВКЛАДКА 4: СМЕТА ОВиК */}
-        {activeTab === 'estimate' && (
-          <EstimatePage
-            estimate={estimate}
-            onExportExcel={handleExportExcel}
-          />
-        )}
-
-        {/* ВКЛАДКА 5: ИСТОРИЯ ЗАПРОСОВ И ДОКУМЕНТЫ ГОСТ/СП */}
+        {activeTab === 'estimate' && <EstimatePage estimate={estimate} onExportExcel={handleExportExcel} />}
         {activeTab === 'history' && (
           <HistoryAndNormsPage
             initialSection={historySubSection}
             highlightedNormCode={highlightedNormCode}
-            historyEntries={historyEntries}
+            projects={projects}
+            currentProjectId={project.id}
+            onOpenProject={handleOpenProject}
+            onDeleteProject={handleDeleteProject}
+            onNewProject={handleNewProject}
             customNormatives={customNormatives}
-            onDeleteHistoryEntry={(id) => setHistoryEntries(deleteHistoryEntry(id))}
-            onClearHistory={() => setHistoryEntries(clearHistory())}
             onSaveCustomNormative={(doc) => {
               setCustomNormatives(saveCustomNormative(doc));
               setSuccessMsg(`Нормативный документ «${doc.code}» добавлен в локальную библиотеку.`);
             }}
             onDeleteCustomNormative={(id) => {
               setCustomNormatives(deleteCustomNormative(id));
-              setSuccessMsg('Пользовательский нормативный документ удален.');
+              setSuccessMsg('Пользовательский нормативный документ удалён.');
             }}
           />
         )}
