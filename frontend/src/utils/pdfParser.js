@@ -369,6 +369,12 @@ export function classifySanitaryFixtures({
   return null;
 }
 
+export function isPdfExplicationArea(value, roomNumberValues = new Set()) {
+  const text = String(value || '').trim();
+  return /^[0-9]{1,5}[,.][0-9]{2}$/.test(text)
+    && !roomNumberValues.has(text.replace(',', '.'));
+}
+
 export async function extractExplicationFromPdfBuffer(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
   const latin = new TextDecoder('latin1').decode(bytes);
@@ -752,13 +758,19 @@ export async function extractExplicationFromPdfBuffer(arrayBuffer) {
   const areaPattern = /^[0-9]{1,5}[,.][0-9]{2}$/;
 
   const allRoomTokens = tokens.filter(t => roomPattern.test(t.text) && !datePattern.test(t.text) && !codePattern.test(t.text));
+  const roomNumberValues = new Set(allRoomTokens.map(t => t.text.replace(',', '.')));
+
+  // На архитектурном плане номер другого помещения или оси может стоять рядом с комнатой
+  // и выглядеть как число с двумя знаками после точки. Такой токен нельзя считать площадью:
+  // иначе, например, ось 2.14 превращается в помещение площадью 2.14 м².
+  const isAreaToken = (token) => isPdfExplicationArea(token.text, roomNumberValues);
 
   const planCoords = {};
   const expCandidates = [];
 
   for (const rt of allRoomTokens) {
     const hasNearbyArea = tokens.some(t =>
-      t !== rt && areaPattern.test(t.text) &&
+      t !== rt && isAreaToken(t) &&
       ((Math.abs(t.x - rt.x) <= 85 && Math.abs(t.y - rt.y) < 4200) ||
        (Math.abs(t.y - rt.y) <= 85 && Math.abs(t.x - rt.x) < 4200))
     );
@@ -776,12 +788,12 @@ export async function extractExplicationFromPdfBuffer(arrayBuffer) {
     if (seen[numTok.text]) continue;
 
     const colItems = tokens.filter(t => Math.abs(t.x - numTok.x) <= 85 && Math.abs(t.y - numTok.y) < 4200);
-    let areaTok = colItems.find(t => t !== numTok && areaPattern.test(t.text));
+    let areaTok = colItems.find(t => t !== numTok && isAreaToken(t));
     let rowItems = colItems;
 
     if (!areaTok) {
       rowItems = tokens.filter(t => Math.abs(t.y - numTok.y) <= 85 && Math.abs(t.x - numTok.x) < 4200);
-      areaTok = rowItems.find(t => t !== numTok && areaPattern.test(t.text));
+      areaTok = rowItems.find(t => t !== numTok && isAreaToken(t));
     }
     if (!areaTok) continue;
 

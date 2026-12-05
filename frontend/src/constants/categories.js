@@ -186,7 +186,7 @@ export function detectRoomCategoryId(room) {
   ) {
     return 'smokeLock';
   }
-  if (lower.includes('кухн') || lower.includes('столов') || lower.includes('буфет') || lower.includes('приема пищи') || lower.includes('горяч')) {
+  if (lower.includes('кухн') || lower.includes('столов') || lower.includes('буфет') || lower.includes('приема пищи') || lower.includes('кофе') || lower.includes('горяч')) {
     return 'kitchen';
   }
   // Узкое правило до общего «хранения»: это паркинг, а не склад.
@@ -210,7 +210,10 @@ export function detectRoomCategoryId(room) {
     lower.includes('охрана') ||
     hasWord(lower, 'пост') ||
     lower.includes('администр') ||
-    lower.includes('коворкинг')
+    lower.includes('коворкинг') ||
+    lower.includes('приемн') ||
+    lower.includes('комната отдыха') ||
+    lower.includes('водительск')
   ) {
     return 'office';
   }

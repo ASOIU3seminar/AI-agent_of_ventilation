@@ -10,7 +10,8 @@ import {
   classifyOcgLayer,
   clusterLayerPoints,
   extractFixtureMarksFromNotes,
-  classifySanitaryFixtures
+  classifySanitaryFixtures,
+  isPdfExplicationArea
 } from './pdfParser.js';
 import {
   createHistoryEntry,
@@ -114,6 +115,13 @@ test('Коворкинг с плотной посадкой (30 человек �
   assert.equal(r.requiredSupplyAir, 1800);
   assert.equal(r.requiredExhaustAir, 1800);
   assert.equal(r.supplyExchangeRate, 7.5);
+});
+
+test('Приемная, комната отдыха и кофе-пойнт не классифицируются как склад', () => {
+  assert.equal(detectRoomCategoryId({ rawName: 'Приемная руководителя VIP' }), 'office');
+  assert.equal(detectRoomCategoryId({ rawName: 'Комната отдыха руководителя VIP' }), 'office');
+  assert.equal(detectRoomCategoryId({ rawName: 'Кофе-пойнт' }), 'kitchen');
+  assert.equal(detectRoomCategoryId({ rawName: 'Санузел руководителя VIP' }), 'bathroom');
 });
 
 test('Диспетчерская и пост охраны распознаются как рабочие помещения с людьми', () => {
@@ -861,6 +869,14 @@ test('Все 10 документов в NORMATIVE_DOCUMENTS имеют вали�
 // ============================================================================
 // 11. РАСПОЗНАВАНИЕ САНПРИБОРОВ НА ПЛАНЕ PDF (УНИТАЗЫ / ПИССУАРЫ / ДУШ / РАКОВИНЫ)
 // ============================================================================
+
+test('PDF экспликация: не принимает номер другого помещения или оси за площадь', () => {
+  const roomNumbers = new Set(['2.14', '4.05', '4.09', '4.16']);
+  assert.equal(isPdfExplicationArea('4.09', roomNumbers), false);
+  assert.equal(isPdfExplicationArea('2,14', new Set(['2.14'])), false);
+  assert.equal(isPdfExplicationArea('240.80', roomNumbers), true);
+  assert.equal(isPdfExplicationArea('5.90', new Set(['-4.34'])), true);
+});
 
 test('PDF OCG-слои: корректное разделение подслоев унитазов, писсуаров, душевых и раковин', () => {
   assert.equal(classifyOcgLayer('AR_Унитазы'), 'sanitary_toilet');
