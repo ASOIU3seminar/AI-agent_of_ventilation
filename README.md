@@ -63,6 +63,14 @@ npm run build    # Production-сборка в frontend/dist
 
 ## Сборка установщиков (`.exe`, `.dmg`, `arm64`, `.AppImage`)
 
+### Готовый установщик Windows x64
+
+[Скачать `AI-Agent-Ventilation-2.0.0-win-x64.exe`](https://github.com/ASOIU3seminar/AI-agent_of_ventilation/raw/main/releases/AI-Agent-Ventilation-2.0.0-win-x64.exe)
+
+Установщик не требует Node.js и работает с PDF-расчётами локально. Нейросетевая модель в эту сборку не встроена; для ИИ-анализа отдельно подключается Ollama. Установщик не имеет цифровой подписи, поэтому Windows SmartScreen может запросить подтверждение.
+
+### Самостоятельная сборка
+
 Для создания автономного настольного приложения (Electron с локальным сервером и прокси Ollama, без браузера и без интернета) подготовлен пакет в папке [`desktop/`](./desktop).
 
 ```bash

@@ -31,6 +31,7 @@ yarn-debug.log*
 pnpm-debug.log*
 *.log
 tmp/
+.tools/
 .playwright-cli/
 
 # IDE & Editors

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "dist:win": "electron-builder --win --x64 --arm64",
-    "dist:win-x64": "electron-builder --win --x64",
+    "dist:win-x64": "node run-electron-builder.cjs --win nsis --x64",
     "dist:win-arm64": "electron-builder --win --arm64",
     "dist:mac": "electron-builder --mac --arm64 --x64",
     "dist:mac-arm64": "electron-builder --mac --arm64",
@@ -18,8 +18,8 @@
     "dist:all": "electron-builder -mwl"
   },
   "devDependencies": {
-    "electron": "^35.1.5",
-    "electron-builder": "^26.0.12"
+    "electron": "35.1.5",
+    "electron-builder": "26.0.12"
   },
   "build": {
     "appId": "ru.hvac.ai-agent-ventilation",
@@ -40,6 +40,7 @@
       }
     ],
     "win": {
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "nsis",
