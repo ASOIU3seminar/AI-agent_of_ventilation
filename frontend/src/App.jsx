@@ -364,7 +364,24 @@ export function App() {
       if (field === 'height') return { ...room, height: value, customHeight: value, isOverridden: true };
       if (field === 'rawName') return { ...room, rawName: value, normalizedType: value };
       if (field === 'area') return { ...room, area: parseFloat(value) || 0, areaSource: 'manual', isOverridden: true };
-      if (field === 'peopleCount') return { ...room, peopleCount: parseInt(value, 10) || 0 };
+      if (field === 'peopleCount') return { ...room, peopleCount: parseInt(value, 10) || 0, permanentPeople: undefined, temporaryPeople: undefined };
+      if (field === 'permanentPeople' || field === 'temporaryPeople') {
+        const hasBreakdown = room.permanentPeople !== undefined || room.temporaryPeople !== undefined;
+        const legacyPeople = Math.max(0, Number(room.peopleCount) || 0);
+        const currentPermanent = hasBreakdown
+          ? Math.max(0, Number(room.permanentPeople) || 0)
+          : (room.occupancyMode === 'temporary' ? 0 : legacyPeople);
+        const currentTemporary = hasBreakdown
+          ? Math.max(0, Number(room.temporaryPeople) || 0)
+          : (room.occupancyMode === 'temporary' ? legacyPeople : 0);
+        const permanentPeople = field === 'permanentPeople'
+          ? Math.max(0, parseInt(value, 10) || 0)
+          : currentPermanent;
+        const temporaryPeople = field === 'temporaryPeople'
+          ? Math.max(0, parseInt(value, 10) || 0)
+          : currentTemporary;
+        return { ...room, permanentPeople, temporaryPeople, peopleCount: permanentPeople + temporaryPeople };
+      }
       if (field === 'occupancyMode') return { ...room, occupancyMode: value, hasNaturalVentilation: value === 'natural' };
       if (field === 'hasNaturalVentilation') return { ...room, hasNaturalVentilation: Boolean(value), occupancyMode: value ? 'natural' : 'permanent' };
       if (field === 'ceilingHeightOverride') return { ...room, ceilingHeightOverride: parseFloat(value) || room.height };

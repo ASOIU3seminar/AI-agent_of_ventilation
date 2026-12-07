@@ -73,14 +73,31 @@ test('Офис с флагом hasNaturalVentilation=true автоматичес
   assert.equal(r.requiredExhaustAir, 320);
 });
 
-test('Переговорная комната (непостоянное пребывание 30 м³/ч/чел, 2.5 м²/чел)', () => {
-  // 25 м² / 2.5 = 10 чел × 30 = 300 м³/ч; V = 25×3 = 75 м³
+test('Переговорная комната (временное пребывание 20 м³/ч/чел, 2.5 м²/чел)', () => {
+  // 25 м² / 2.5 = 10 чел × 20 = 200 м³/ч; V = 25×3 = 75 м³
   const r = evaluateRoomNorms({ rawName: 'Переговорная комната', area: 25 }, 3.0);
   assert.equal(r.categoryId, 'office');
   assert.equal(r.occupancyMode, 'temporary');
   assert.equal(r.peopleCount, 10);
-  assert.equal(r.requiredSupplyAir, 300);
-  assert.equal(r.requiredExhaustAir, 300);
+  assert.equal(r.requiredSupplyAir, 200);
+  assert.equal(r.requiredExhaustAir, 200);
+});
+
+test('Смешанное пребывание: постоянные и временные посетители считаются раздельно', () => {
+  const r = evaluateRoomNorms({
+    rawName: 'Кабинет руководителя',
+    area: 28.8,
+    permanentPeople: 1,
+    temporaryPeople: 4,
+    occupancyMode: 'permanent'
+  }, 3.0);
+  assert.equal(r.peopleCount, 5);
+  assert.equal(r.permanentPeople, 1);
+  assert.equal(r.temporaryPeople, 4);
+  assert.equal(r.requiredSupplyAir, 140);
+  assert.equal(r.requiredExhaustAir, 140);
+  assert.match(r.calculationFormula, /1×60 \+ 4×20/);
+  assert.ok(r.calculationVariants.find(v => v.id === 'office-mixed')?.selected);
 });
 
 test('Кабинет руководителя с переговорной зоной использует постоянный режим (60 м³/ч) и 12 м²/чел', () => {
@@ -492,7 +509,7 @@ test('Вестибюль (подпор Kпр=1.5 / Kвыт=0.5) и Коридо�
   assert.equal(lobby.requiredSupplyAir, 450);
   assert.equal(lobby.requiredExhaustAir, 150);
   assert.equal(corr.requiredSupplyAir, 90 + 250);
-  assert.equal(corr.requiredExhaustAir, 90);
+  assert.equal(corr.requiredExhaustAir, 0);
 });
 
 test('Архив (K=0.5/0.5), Кладовая (K=1.0/1.5) и нераспознанное помещение (дефолт K=1.0 + warning)', () => {

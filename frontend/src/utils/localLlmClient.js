@@ -150,7 +150,9 @@ function buildLlmPrompt(batch, floorInfo) {
     '  "showers": число_душевых_сеток_int,',
     '  "sinks": число_раковин_int,',
     '  "peopleCount": расчетное_число_людей_int,',
-    '  "occupancyMode": "permanent (60 м3/ч без окон) | natural (40 м3/ч с окнами) | temporary (30 м3/ч непостоянно)",',
+    '  "permanentPeople": число_постоянных_людей_int,',
+    '  "temporaryPeople": число_временных_посетителей_int,',
+    '  "occupancyMode": "permanent (60 м3/ч без окон) | natural (40 м3/ч с окнами) | temporary (20 м3/ч непостоянно)",',
     '  "parkingSpaces": число_машиномест_int,',
     '  "heatGainKw": теплоизбытки_кВт_number,',
     '  "hasLocalCooling": boolean,',
@@ -293,6 +295,11 @@ export async function analyzeRoomsWithLocalLlm({ rooms, floorInfo, config, onPro
     if (isOffice) {
       if (Number.isFinite(Number(ai.peopleCount)) && Number(ai.peopleCount) > 0) {
         next.peopleCount = Math.round(Number(ai.peopleCount));
+      }
+      if (Number.isFinite(Number(ai.permanentPeople)) || Number.isFinite(Number(ai.temporaryPeople))) {
+        next.permanentPeople = Math.max(0, Math.round(Number(ai.permanentPeople) || 0));
+        next.temporaryPeople = Math.max(0, Math.round(Number(ai.temporaryPeople) || 0));
+        next.peopleCount = next.permanentPeople + next.temporaryPeople;
       }
       if (['permanent', 'natural', 'temporary'].includes(ai.occupancyMode)) {
         next.occupancyMode = ai.occupancyMode;

@@ -76,9 +76,16 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   let conditionsSummary = `V = ${volume} м³ (H = ${height} м)`;
 
   // Настраиваемые условия помещения
-  let peopleCount = rawRoom.peopleCount !== undefined ? rawRoom.peopleCount : 0;
+  let peopleCount = Math.max(0, Math.round(Number(rawRoom.peopleCount) || 0));
   let hasNaturalVentilation = !!rawRoom.hasNaturalVentilation;
   const occupancyMode = rawRoom.occupancyMode || (hasNaturalVentilation ? 'natural' : (lower.includes('переговор') && !lower.includes('кабинет') ? 'temporary' : 'permanent'));
+  const hasOccupancyBreakdown = rawRoom.permanentPeople !== undefined || rawRoom.temporaryPeople !== undefined;
+  let permanentPeople = hasOccupancyBreakdown
+    ? Math.max(0, Math.round(Number(rawRoom.permanentPeople) || 0))
+    : (occupancyMode === 'temporary' ? 0 : peopleCount);
+  let temporaryPeople = hasOccupancyBreakdown
+    ? Math.max(0, Math.round(Number(rawRoom.temporaryPeople) || 0))
+    : (occupancyMode === 'temporary' ? peopleCount : 0);
   const enforceMinExchange = rawRoom.enforceMinExchange !== undefined ? !!rawRoom.enforceMinExchange : true;
 
   let toilets = rawRoom.toilets !== undefined ? rawRoom.toilets : 0;
@@ -450,18 +457,27 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     systemTag = 'П1 / В-Кухня';
     conditionsSummary = hasCookingEquipment ? 'С тепловым оборудованием (разрежение -25%)' : 'Буфет / обеденная зона';
   }
-  // 12. ОФИСЫ / КАБИНЕТЫ (СП 60.13330.2020 Прил. В); 30 м³/ч — отдельное проектное допущение
+  // 12. ОФИСЫ / КАБИНЕТЫ (СП 60.13330.2020 Прил. В)
   else if (catId === 'office') {
     normalizedType = 'Офис / Рабочее помещение';
     normCode = 'СП 60.13330.2020 прил. В / СанПиН 1.2.3685-21';
 
+    if (hasOccupancyBreakdown) peopleCount = permanentPeople + temporaryPeople;
     if (peopleCount <= 0) {
       const sqPerPerson = (lower.includes('руковод') || lower.includes('кабинет')) ? 12.0 : (lower.includes('переговор') ? 2.5 : 6.0);
       peopleCount = Math.max(1, Math.ceil(area / sqPerPerson));
+      permanentPeople = occupancyMode === 'temporary' ? 0 : peopleCount;
+      temporaryPeople = occupancyMode === 'temporary' ? peopleCount : 0;
     }
 
-    const ratePerPerson = occupancyMode === 'natural' ? 40 : (occupancyMode === 'temporary' ? 30 : 60);
-    const byPeople = peopleCount * ratePerPerson;
+    const permanentRate = occupancyMode === 'natural' ? 40 : 60;
+    const temporaryRate = 20;
+    const hasMixedOccupancy = permanentPeople > 0 && temporaryPeople > 0;
+    const byPeople = permanentPeople * permanentRate + temporaryPeople * temporaryRate;
+    const peopleTerms = [
+      permanentPeople > 0 ? `${permanentPeople}×${permanentRate}` : '',
+      temporaryPeople > 0 ? `${temporaryPeople}×${temporaryRate}` : ''
+    ].filter(Boolean).join(' + ');
     const minByExchange = Math.round(volume * 1.0); // проверка мин. 1.0 ч⁻¹ для просторных кабинетов
     const finalFlow = enforceMinExchange ? Math.max(byPeople, minByExchange) : byPeople;
     const minKApplied = enforceMinExchange && minByExchange > byPeople;
@@ -470,17 +486,25 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     exhaustRate = finalFlow;
     normCitation = minKApplied
       ? `По людям (${byPeople} м³/ч) ниже минимума K=1.0 ч⁻¹ — принято по кратности 1.0 ч⁻¹`
-      : `Санитарная норма: ${ratePerPerson} м³/ч на чел (${peopleCount} чел), баланс П=В`;
-    normRangeText = `${ratePerPerson} м³/ч/чел${enforceMinExchange ? ' (min K=1.0 ч⁻¹)' : ''}`;
+      : hasMixedOccupancy
+        ? `Санитарная норма раздельно: постоянные места ${permanentRate} м³/ч/чел, временные посетители ${temporaryRate} м³/ч/чел`
+        : `Санитарная норма: ${occupancyMode === 'temporary' ? temporaryRate : permanentRate} м³/ч на чел (${peopleCount} чел), баланс П=В`;
+    normRangeText = hasMixedOccupancy
+      ? `${permanentRate} м³/ч/чел пост. + ${temporaryRate} м³/ч/чел времен.`
+      : `${occupancyMode === 'temporary' ? temporaryRate : permanentRate} м³/ч/чел${enforceMinExchange ? ' (min K=1.0 ч⁻¹)' : ''}`;
     calculationMethod = minKApplied
       ? `Мин. кратность K=1.0 (по людям ${byPeople} < ${minByExchange})`
-      : `По числу людей (${peopleCount} чел × ${ratePerPerson} м³/ч)`;
+      : hasMixedOccupancy
+        ? `По группам людей (${peopleTerms} м³/ч)`
+        : `По числу людей (${peopleTerms} м³/ч)`;
     calculationFormula = enforceMinExchange
-      ? `Lпр = Lвыт = max(${peopleCount}×${ratePerPerson}, 1.0×${volume}) = ${finalFlow} м³/ч`
-      : `Lпр = Lвыт = ${peopleCount} чел × ${ratePerPerson} = ${finalFlow} м³/ч`;
+      ? `Lпр = Lвыт = max(${peopleTerms}, 1.0×${volume}) = ${finalFlow} м³/ч`
+      : `Lпр = Lвыт = ${peopleTerms} = ${finalFlow} м³/ч`;
     systemTag = 'П1 / В1';
-    const modeLabel = occupancyMode === 'natural' ? 'Окна 40 м³/ч' : (occupancyMode === 'temporary' ? 'Непост. 30 м³/ч' : 'Пост. места 60 м³/ч');
-    conditionsSummary = `${peopleCount} чел., ${modeLabel}${enforceMinExchange ? ', min K=1.0' : ''}`;
+    const modeLabel = hasMixedOccupancy
+      ? `смешанное ${permanentRate}+${temporaryRate} м³/ч`
+      : occupancyMode === 'natural' ? 'Окна 40 м³/ч' : (occupancyMode === 'temporary' ? 'Непост. 20 м³/ч' : 'Пост. места 60 м³/ч');
+    conditionsSummary = `${peopleCount} чел. (${permanentPeople} пост. + ${temporaryPeople} времен.), ${modeLabel}${enforceMinExchange ? ', min K=1.0' : ''}`;
   }
   // 13. МОП / КОРИДОРЫ / ВЕСТИБЮЛИ / ЛЕСТНИЦЫ / ОБЫЧНЫЕ ТАМБУРЫ
   else if (catId === 'common') {
@@ -520,13 +544,13 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     } else {
       normalizedType = 'МОП / Коридор';
       normCode = 'СП 60.13330.2020';
-      normCitation = 'Коридор / холл: базовый обмен K=0.5 ч⁻¹ + зона компенсации перетока в санузлы/ПУИ';
-      normRangeText = 'Kпр=0.5..1.0 / Kвыт=0.5 ч⁻¹';
-      calculationMethod = 'МОП (K=0.5 + компенсация перетока)';
+      normCitation = 'Коридор / холл: базовый приток K=0.5 ч⁻¹; вытяжка через смежные санузлы/ПУИ при организованном перетоке';
+      normRangeText = 'Kпр=0.5..1.0 / Kвыт=0 (переток)';
+      calculationMethod = 'МОП (Kпр=0.5 + компенсация перетока)';
       inflowRate = Math.round(volume * 0.5);
-      exhaustRate = Math.round(volume * 0.5);
-      calculationFormula = `Lпр = 0.5 × ${volume} = ${inflowRate} м³/ч; Lвыт = 0.5 × ${volume} = ${exhaustRate} м³/ч`;
-      systemTag = 'П1 / В1';
+      exhaustRate = 0;
+      calculationFormula = `Lпр = 0.5 × ${volume} = ${inflowRate} м³/ч; Lвыт = 0 м³/ч (переток в смежные помещения)`;
+      systemTag = 'П1 / переток';
       conditionsSummary = 'Зона компенсации перетока';
     }
   }
@@ -1061,10 +1085,26 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
   } else if (catId === 'office') {
     const f60 = peopleCount * 60;
     const f40 = peopleCount * 40;
-    const f30 = peopleCount * 30;
+    const f20 = peopleCount * 20;
     const fMinK = Math.round(volume * 1.0);
-    const activeByPeople = occupancyMode === 'natural' ? f40 : (occupancyMode === 'temporary' ? f30 : f60);
+    const permanentRate = occupancyMode === 'natural' ? 40 : 60;
+    const hasMixedOccupancy = permanentPeople > 0 && temporaryPeople > 0;
+    const activeByPeople = permanentPeople * permanentRate + temporaryPeople * 20;
     const minKWon = enforceMinExchange && fMinK > activeByPeople;
+    if (hasMixedOccupancy) {
+      calculationVariants.push(
+        makeVariant(
+          'office-mixed',
+          `Смешанное пребывание (${permanentPeople} пост. + ${temporaryPeople} времен.)`,
+          `Lпр = Lвыт = ${permanentPeople}×${permanentRate} + ${temporaryPeople}×20 = ${activeByPeople} м³/ч`,
+          activeByPeople,
+          activeByPeople,
+          'СП 60.13330.2020 прил. В табл. В.1',
+          autoSelected && !minKWon,
+          'Постоянные и временные посетители учитываются раздельно'
+        )
+      );
+    }
     calculationVariants.push(
       makeVariant(
         'office-60',
@@ -1073,7 +1113,7 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         f60,
         f60,
         'СП 60.13330.2020 прил. В / СанПиН 1.2.3685-21',
-        autoSelected && occupancyMode === 'permanent' && !minKWon
+        autoSelected && !hasMixedOccupancy && occupancyMode === 'permanent' && !minKWon
       ),
       makeVariant(
         'office-40',
@@ -1082,16 +1122,16 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
         f40,
         f40,
         'СП 60.13330.2020 прил. В табл. В.1',
-        autoSelected && occupancyMode === 'natural' && !minKWon
+        autoSelected && !hasMixedOccupancy && occupancyMode === 'natural' && !minKWon
       ),
       makeVariant(
-        'office-30',
-        `Непостоянное пребывание / переговорная (${peopleCount} чел × 30 м³/ч)`,
-        `Lпр = Lвыт = ${peopleCount} × 30 = ${f30} м³/ч`,
-        f30,
-        f30,
-        'Проектное допущение для временного пребывания (не табл. В.1)',
-        autoSelected && occupancyMode === 'temporary' && !minKWon
+        'office-20',
+        `Временное пребывание / переговорная (${peopleCount} чел × 20 м³/ч)`,
+        `Lпр = Lвыт = ${peopleCount} × 20 = ${f20} м³/ч`,
+        f20,
+        f20,
+        'СП 60.13330.2020 прил. В табл. В.1',
+        autoSelected && !hasMixedOccupancy && occupancyMode === 'temporary' && !minKWon
       ),
       makeVariant(
         'office-mink',
@@ -1111,10 +1151,10 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     calculationVariants.push(
       makeVariant(
         'common-corridor',
-        'Коридор / МОП (базовый K=0.5 + компенсация перетока)',
-        `Lпр = 0.5 × ${volume}${compAdd > 0 ? ` + ${compAdd}` : ''} = ${corrFlow + compAdd} м³/ч; Lвыт = 0.5 × ${volume} = ${corrFlow} м³/ч`,
+        'Коридор / МОП (базовый приток K=0.5 + компенсация перетока)',
+        `Lпр = 0.5 × ${volume}${compAdd > 0 ? ` + ${compAdd}` : ''} = ${corrFlow + compAdd} м³/ч; Lвыт = 0 м³/ч (переток)`,
         corrFlow + compAdd,
-        corrFlow,
+        0,
         'СП 60.13330.2020 п. 7.1',
         autoSelected && !lower.includes('лестнич') && !lower.includes('тамбур') && !lower.includes('вестибюл')
       ),
@@ -1204,6 +1244,8 @@ export function evaluateRoomNorms(rawRoom, netHeight) {
     height,
     volume,
     peopleCount,
+    permanentPeople,
+    temporaryPeople,
     hasNaturalVentilation,
     occupancyMode,
     enforceMinExchange,

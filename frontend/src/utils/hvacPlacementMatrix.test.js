@@ -15,7 +15,7 @@ test('Матрица офисов: размещение 1..60 чел. × реж�
   const modes = [
     { mode: 'permanent', rate: 60 },
     { mode: 'natural', rate: 40 },
-    { mode: 'temporary', rate: 30 }
+    { mode: 'temporary', rate: 20 }
   ];
   const heights = [2.7, 3.3, 6.0];
 
@@ -259,14 +259,14 @@ test('Матрица OCG-слоев PDF: проверка приоритета L
 test('Полный многофункциональный этаж: проверка баланса, компенсации перетока и отсутствия смешивания систем в смете', () => {
   const floorRaw = [
     { roomId: '1', rawName: 'Офис Open Space', area: 200, peopleCount: 30, occupancyMode: 'natural' }, // 1200/1200
-    { roomId: '2', rawName: 'Переговорная', area: 30, peopleCount: 10, occupancyMode: 'temporary' },   // 300/300
+    { roomId: '2', rawName: 'Переговорная', area: 30, peopleCount: 10, occupancyMode: 'temporary' },   // 200/200
     { roomId: '3', rawName: 'Серверная', area: 20, hasLocalCooling: true },                             // 90/60
-    { roomId: '4', rawName: 'Санузел мужской', area: 16, toilets: 2, urinals: 2, sinks: 2 },            // 0/190
-    { roomId: '5', rawName: 'Санузел женский', area: 16, toilets: 3, sinks: 2 },                        // 0/190
+    { roomId: '4', rawName: 'Санузел мужской', area: 16, toilets: 2, urinals: 2, sinks: 2 },            // 0/150
+    { roomId: '5', rawName: 'Санузел женский', area: 16, toilets: 3, sinks: 2 },                        // 0/150
     { roomId: '6', rawName: 'ПУИ', area: 5 },                                                           // 0/100
     { roomId: '7', rawName: 'Кухня с плитами', area: 24, hasCookingEquipment: true },                   // 216/288
     { roomId: '8', rawName: 'Мусорокамера', area: 12 },                                                 // 0/100
-    { roomId: '9', rawName: 'Коридор МОП', area: 90 },                                                  // 135/135
+    { roomId: '9', rawName: 'Коридор МОП', area: 90 },                                                  // 135/0
     { roomId: '10', rawName: 'Тамбур входа с ВТЗ', area: 15 },                                          // 0/0
     { roomId: '11', rawName: 'Тамбур-шлюз ПД при пожаре', area: 10, doorArea: 2.0 }                     // ПД: 9360/0
   ];
@@ -277,7 +277,7 @@ test('Полный многофункциональный этаж: провер
   // Проверяем, что есть дефицит притока из-за с/у, ПУИ, кухни и мусорокамеры
   assert.ok(auditBefore.generalBalance < 0);
   const deficit = auditBefore.generalExhaust - auditBefore.generalSupply;
-  assert.ok(deficit > 500);
+  assert.equal(deficit, 407);
 
   // Компенсируем дефицит через коридор МОП
   const compensated = floorRaw.map(r =>

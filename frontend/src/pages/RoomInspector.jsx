@@ -31,6 +31,10 @@ export function RoomInspector({
   const catId = selectedRoom?.categoryId;
   const isSanitary = catId === 'bathroom';
   const isOffice = catId === 'office';
+  const hasOccupancyBreakdown = selectedRoom?.permanentPeople !== undefined || selectedRoom?.temporaryPeople !== undefined;
+  const legacyPeople = Math.max(0, Number(selectedRoom?.peopleCount) || 0);
+  const displayedPermanentPeople = selectedRoom?.permanentPeople ?? (hasOccupancyBreakdown || selectedRoom?.occupancyMode === 'temporary' ? 0 : legacyPeople);
+  const displayedTemporaryPeople = selectedRoom?.temporaryPeople ?? (hasOccupancyBreakdown || selectedRoom?.occupancyMode !== 'temporary' ? 0 : legacyPeople);
   const isParking = catId === 'parking' && !(selectedRoom?.rawName || '').toLowerCase().includes('рампа');
   const isRamp = catId === 'parking' && (selectedRoom?.rawName || '').toLowerCase().includes('рампа');
   const isThermalTech = catId === 'server' || catId === 'electrical' || (catId === 'technical' && !selectedRoom?.normalizedType?.includes('ДЭС'));
@@ -505,20 +509,24 @@ export function RoomInspector({
                     <div className="font-semibold text-[11px] text-slate-800">Люди и окна (СП 60 прил. В)</div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[10px] text-slate-500">Сотрудники (чел.)</label>
-                        <input type="number" min="1" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={selectedRoom.peopleCount || 1} onChange={(e) => onUpdateRoom('peopleCount', parseInt(e.target.value, 10) || 1)} />
+                        <label className="block text-[10px] text-slate-500">Постоянные (чел.)</label>
+                        <input type="number" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={displayedPermanentPeople} onChange={(e) => onUpdateRoom('permanentPeople', e.target.value)} />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-slate-500">Режим</label>
-                        <select value={selectedRoom.occupancyMode || 'permanent'} onChange={(e) => onUpdateRoom('occupancyMode', e.target.value)} className="w-full mt-0.5 bg-white border border-slate-300 rounded px-1.5 py-1 text-xs">
-                          <option value="permanent">Без окон (60 м³/ч)</option>
-                          <option value="natural">С окнами (40 м³/ч)</option>
-                          <option value="temporary">Непост. (30 м³/ч)</option>
-                        </select>
+                        <label className="block text-[10px] text-slate-500">Временные, 20 м³/ч (чел.)</label>
+                        <input type="number" min="0" className="w-full mt-0.5 bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" value={displayedTemporaryPeople} onChange={(e) => onUpdateRoom('temporaryPeople', e.target.value)} />
                       </div>
                     </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500">Постоянные рабочие места</label>
+                      <select value={selectedRoom.occupancyMode === 'natural' ? 'natural' : 'permanent'} onChange={(e) => onUpdateRoom('occupancyMode', e.target.value)} className="w-full mt-0.5 bg-white border border-slate-300 rounded px-1.5 py-1 text-xs">
+                        <option value="permanent">Без окон (60 м³/ч на чел.)</option>
+                        <option value="natural">С окнами (40 м³/ч на чел.)</option>
+                      </select>
+                    </div>
+                    <p className="text-[10px] text-slate-500">При смешанном пребывании расходы суммируются: Nпост. × 60/40 + Nвремен. × 20.</p>
                     <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700">
-                      <input type="checkbox" checked={!!selectedRoom.enforceMinExchange} onChange={(e) => onUpdateRoom('enforceMinExchange', e.target.checked)} className="rounded accent-sky-700" />
+                      <input type="checkbox" checked={selectedRoom.enforceMinExchange !== false} onChange={(e) => onUpdateRoom('enforceMinExchange', e.target.checked)} className="rounded accent-sky-700" />
                       <span>Контроль мин. кратности K ≥ 1.0 ч⁻¹</span>
                     </label>
                   </div>
